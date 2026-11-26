@@ -150,6 +150,10 @@ type ImageSpec struct {
 // the gofish module.
 type TaskState string
 
+// TaskStateNotAvailable is reported when the BMC no longer returns the upgrade task, so the
+// controller cannot tell how the task ended.
+const TaskStateNotAvailable TaskState = "NotAvailable"
+
 // Health mirrors the Redfish health status (e.g. gofish's schemas.Health) as
 // a local string type, so consumers of this API do not need to depend on the
 // gofish module.

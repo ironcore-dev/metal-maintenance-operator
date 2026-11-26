@@ -1152,7 +1152,7 @@ func (r *BIOSVersionReconciler) handleUpgradeTaskFetchFailure(
 	); err != nil {
 		return false, fmt.Errorf("failed to update upgrade complete conditions: %w", err)
 	}
-	return false, r.updateStatus(ctx, biosVersion, biosVersion.Status.State, biosVersion.Status.UpgradeTask, completedCondition)
+	return false, r.updateStatus(ctx, biosVersion, biosVersion.Status.State, utils.UpgradeTaskNotAvailable(biosVersion.Status.UpgradeTask), completedCondition)
 }
 
 // recordUpgradeTaskNotFound sets or clears the UpgradeTaskNotFound condition and persists it only

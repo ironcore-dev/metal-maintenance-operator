@@ -97,6 +97,17 @@ func SetUpgradeTaskNotFound(acc *conditionutils.Accessor, conds *[]metav1.Condit
 	return true, nil
 }
 
+// UpgradeTaskNotAvailable returns the task to record in status once the BMC no longer returns it.
+// Only the URI is kept: the last polled state, status and progress are stale, and the real outcome
+// is unknown.
+func UpgradeTaskNotAvailable(task *api.Task) *api.Task {
+	notAvailable := &api.Task{State: api.TaskStateNotAvailable}
+	if task != nil {
+		notAvailable.URI = task.URI
+	}
+	return notAvailable
+}
+
 // MultiErrorTracker wraps multiple errors with an identifier.
 type MultiErrorTracker struct {
 	Identifier string

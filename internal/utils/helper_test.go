@@ -828,3 +828,23 @@ var _ = Describe("SetUpgradeTaskNotFound", func() {
 		Expect(changed).To(BeFalse())
 	})
 })
+
+var _ = Describe("UpgradeTaskNotAvailable", func() {
+	It("drops the stale state, status and progress but keeps the URI", func() {
+		task := &api.Task{
+			URI:             "/redfish/v1/TaskService/Tasks/1",
+			State:           api.TaskState("Running"),
+			Status:          api.Health("OK"),
+			PercentComplete: 10,
+		}
+		Expect(utils.UpgradeTaskNotAvailable(task)).To(Equal(&api.Task{
+			URI:   "/redfish/v1/TaskService/Tasks/1",
+			State: api.TaskStateNotAvailable,
+		}))
+		Expect(task.State).To(Equal(api.TaskState("Running")), "the input must not be modified")
+	})
+
+	It("handles a missing task", func() {
+		Expect(utils.UpgradeTaskNotAvailable(nil)).To(Equal(&api.Task{State: api.TaskStateNotAvailable}))
+	})
+})

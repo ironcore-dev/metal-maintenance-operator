@@ -625,7 +625,7 @@ func (r *BMCVersionReconciler) handleUpgradeTaskFetchFailure(
 	); err != nil {
 		return ctrlResult, fmt.Errorf("failed to update conditions: %w", err)
 	}
-	return ctrlResult, r.patchBMCVersionStatusAndCondition(ctx, bmcVersion, bmcVersion.Status.State, bmcVersion.Status.UpgradeTask, completedCondition)
+	return ctrlResult, r.patchBMCVersionStatusAndCondition(ctx, bmcVersion, bmcVersion.Status.State, utils.UpgradeTaskNotAvailable(bmcVersion.Status.UpgradeTask), completedCondition)
 }
 
 // recordUpgradeTaskNotFound sets or clears the UpgradeTaskNotFound condition and persists it only
