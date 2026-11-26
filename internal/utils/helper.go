@@ -108,6 +108,15 @@ func UpgradeTaskNotAvailable(task *api.Task) *api.Task {
 	return notAvailable
 }
 
+// UpgradeTimeoutExceeded reports whether more than expiry has passed since the upgrade was issued,
+// measured from the last transition of the issued condition. An expiry <= 0 disables the timeout.
+func UpgradeTimeoutExceeded(issued *metav1.Condition, expiry time.Duration, now time.Time) bool {
+	if expiry <= 0 || issued == nil || issued.Status != metav1.ConditionTrue {
+		return false
+	}
+	return now.After(issued.LastTransitionTime.Add(expiry))
+}
+
 // MultiErrorTracker wraps multiple errors with an identifier.
 type MultiErrorTracker struct {
 	Identifier string

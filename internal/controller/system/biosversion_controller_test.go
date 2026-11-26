@@ -864,3 +864,121 @@ func ensureBiosVersionConditionTransition(acc *conditionutils.Accessor, biosVers
 		return verificationComplete.Status == metav1.ConditionTrue
 	}).Should(BeTrue())
 }
+
+var _ = Describe("BIOSVersion upgrade timeout", func() {
+	var (
+		acc         *conditionutils.Accessor
+		biosVersion *systemv1alpha1.BIOSVersion
+	)
+
+	BeforeEach(func(ctx SpecContext) {
+		acc = conditionutils.NewAccessor(conditionutils.AccessorOptions{})
+		biosVersion = &systemv1alpha1.BIOSVersion{
+			ObjectMeta: metav1.ObjectMeta{
+				GenerateName: "timeout-",
+				Annotations:  map[string]string{constants.OperationAnnotation: constants.OperationAnnotationIgnore},
+			},
+			Spec: systemv1alpha1.BIOSVersionSpec{
+				BIOSVersionTemplate: systemv1alpha1.BIOSVersionTemplate{
+					VersionTemplate: api.VersionTemplate{Version: "1.0", Image: api.ImageSpec{URI: "1.0"}},
+				},
+				ServerRef: &v1.LocalObjectReference{Name: "no-such-server"},
+			},
+		}
+		Expect(k8sClient.Create(ctx, biosVersion)).To(Succeed())
+	})
+
+	AfterEach(func(ctx SpecContext) {
+		Expect(k8sClient.Delete(ctx, biosVersion)).To(Succeed())
+	})
+
+	// issued puts the BIOSVersion InProgress with the upgrade issued at the given time.
+	issued := func(ctx SpecContext, at time.Time) {
+		Eventually(UpdateStatus(biosVersion, func() {
+			biosVersion.Status.State = systemv1alpha1.BIOSVersionStateInProgress
+			biosVersion.Status.Conditions = []metav1.Condition{{
+				Type:               constants.ConditionVersionUpgradeIssued,
+				Status:             metav1.ConditionTrue,
+				Reason:             constants.ReasonUpgradeIssued,
+				Message:            "issued",
+				LastTransitionTime: metav1.NewTime(at),
+			}}
+		})).Should(Succeed())
+		Expect(k8sClient.Get(ctx, client.ObjectKeyFromObject(biosVersion), biosVersion)).To(Succeed())
+	}
+
+	It("fails the BIOSVersion once the upgrade exceeds the timeout, even though its server cannot be reached", func(ctx SpecContext) {
+		r := &BIOSVersionReconciler{Client: k8sClient, Conditions: acc, UpgradeTimeoutExpiry: time.Minute}
+		issued(ctx, time.Now().Add(-2*time.Minute))
+
+		// the referenced server does not exist, so any attempt to reach the BMC would return an error
+		requeue, err := r.transitionState(ctx, biosVersion)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(requeue).To(BeFalse())
+
+		Expect(k8sClient.Get(ctx, client.ObjectKeyFromObject(biosVersion), biosVersion)).To(Succeed())
+		Expect(biosVersion.Status.State).To(Equal(systemv1alpha1.BIOSVersionStateFailed))
+		Expect(apimeta.FindStatusCondition(biosVersion.Status.Conditions, constants.ConditionVersionUpgradeTimedOut)).To(
+			HaveField("Reason", constants.ReasonVersionUpgradeTimedOut),
+		)
+	})
+
+	It("keeps the BIOSVersion InProgress within the timeout", func(ctx SpecContext) {
+		r := &BIOSVersionReconciler{Client: k8sClient, Conditions: acc, UpgradeTimeoutExpiry: time.Hour}
+		issued(ctx, time.Now().Add(-time.Minute))
+
+		timedOut, err := r.checkUpgradeTimeout(ctx, biosVersion)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(timedOut).To(BeFalse())
+
+		Expect(k8sClient.Get(ctx, client.ObjectKeyFromObject(biosVersion), biosVersion)).To(Succeed())
+		Expect(biosVersion.Status.State).To(Equal(systemv1alpha1.BIOSVersionStateInProgress))
+		Expect(apimeta.FindStatusCondition(biosVersion.Status.Conditions, constants.ConditionVersionUpgradeTimedOut)).To(BeNil())
+	})
+
+	It("does not time out when the timeout is disabled", func(ctx SpecContext) {
+		r := &BIOSVersionReconciler{Client: k8sClient, Conditions: acc}
+		issued(ctx, time.Now().Add(-24*time.Hour))
+
+		timedOut, err := r.checkUpgradeTimeout(ctx, biosVersion)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(timedOut).To(BeFalse())
+	})
+
+	DescribeTable("does not time out a finished BIOSVersion that still carries the old issued condition",
+		func(ctx SpecContext, state systemv1alpha1.BIOSVersionState) {
+			r := &BIOSVersionReconciler{Client: k8sClient, Conditions: acc, UpgradeTimeoutExpiry: time.Minute}
+			issued(ctx, time.Now().Add(-24*time.Hour))
+			Eventually(UpdateStatus(biosVersion, func() { biosVersion.Status.State = state })).Should(Succeed())
+
+			timedOut, err := r.checkUpgradeTimeout(ctx, biosVersion)
+			Expect(err).NotTo(HaveOccurred())
+			Expect(timedOut).To(BeFalse())
+
+			Expect(k8sClient.Get(ctx, client.ObjectKeyFromObject(biosVersion), biosVersion)).To(Succeed())
+			Expect(biosVersion.Status.State).To(Equal(state))
+			Expect(apimeta.FindStatusCondition(biosVersion.Status.Conditions, constants.ConditionVersionUpgradeTimedOut)).To(BeNil())
+		},
+		Entry("Completed", systemv1alpha1.BIOSVersionStateCompleted),
+		Entry("Failed", systemv1alpha1.BIOSVersionStateFailed),
+	)
+
+	It("does not time out a retried BIOSVersion whose conditions were cleared", func(ctx SpecContext) {
+		r := &BIOSVersionReconciler{Client: k8sClient, Conditions: acc, UpgradeTimeoutExpiry: time.Minute}
+		issued(ctx, time.Now().Add(-24*time.Hour))
+		// a retry keeps only the retry marker, so the old issued condition is gone
+		Eventually(UpdateStatus(biosVersion, func() {
+			biosVersion.Status.Conditions = []metav1.Condition{{
+				Type:               constants.ConditionRetryOfFailedResourceIssued,
+				Status:             metav1.ConditionTrue,
+				Reason:             constants.ReasonRetryOfFailedResourceIssued,
+				Message:            "retry",
+				LastTransitionTime: metav1.Now(),
+			}}
+		})).Should(Succeed())
+
+		timedOut, err := r.checkUpgradeTimeout(ctx, biosVersion)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(timedOut).To(BeFalse())
+	})
+})

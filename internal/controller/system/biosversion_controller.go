@@ -57,13 +57,16 @@ const (
 
 type BIOSVersionReconciler struct {
 	client.Client
-	ManagerNamespace            string
-	DefaultProtocol             metalv1alpha1.ProtocolScheme
-	SkipCertValidation          bool
-	Scheme                      *runtime.Scheme
-	BMCOptions                  bmc.Options
-	ResyncInterval              time.Duration
-	RebootTimeoutExpiry         time.Duration
+	ManagerNamespace    string
+	DefaultProtocol     metalv1alpha1.ProtocolScheme
+	SkipCertValidation  bool
+	Scheme              *runtime.Scheme
+	BMCOptions          bmc.Options
+	ResyncInterval      time.Duration
+	RebootTimeoutExpiry time.Duration
+	// UpgradeTimeoutExpiry bounds how long an issued upgrade may take until it is verified.
+	// A value <= 0 disables the timeout.
+	UpgradeTimeoutExpiry        time.Duration
 	Conditions                  *conditionutils.Accessor
 	DefaultFailedAutoRetryCount int32
 	// MinBMCResetInterval is the minimum time that must have passed since a BMC's last
@@ -227,6 +230,11 @@ func (r *BIOSVersionReconciler) transitionState(ctx context.Context, biosVersion
 	log := ctrl.LoggerFrom(ctx)
 	if biosVersion.Spec.ServerRef == nil {
 		return false, fmt.Errorf("BIOSVersion does not have a ServerRef")
+	}
+
+	// Evaluated before the server and its BMC are fetched, so an unreachable BMC cannot keep the upgrade InProgress forever.
+	if timedOut, err := r.checkUpgradeTimeout(ctx, biosVersion); timedOut || err != nil {
+		return false, err
 	}
 
 	server, err := utils.GetServerByName(ctx, r.Client, biosVersion.Spec.ServerRef.Name)
@@ -1023,6 +1031,34 @@ func (r *BIOSVersionReconciler) rebootServer(ctx context.Context, bmcClient bmc.
 	}
 
 	return nil
+}
+
+// checkUpgradeTimeout fails the BIOSVersion if the upgrade has not been verified within
+// r.UpgradeTimeoutExpiry of being issued. This covers the upgrade task, the reboot and the version
+// verification, including a task the BMC no longer returns.
+func (r *BIOSVersionReconciler) checkUpgradeTimeout(ctx context.Context, biosVersion *systemv1alpha1.BIOSVersion) (bool, error) {
+	if biosVersion.Status.State != systemv1alpha1.BIOSVersionStateInProgress {
+		return false, nil
+	}
+	issuedCondition := apimeta.FindStatusCondition(biosVersion.Status.Conditions, constants.ConditionVersionUpgradeIssued)
+	if !utils.UpgradeTimeoutExceeded(issuedCondition, r.UpgradeTimeoutExpiry, time.Now()) {
+		return false, nil
+	}
+	startTime := issuedCondition.LastTransitionTime.Time
+	ctrl.LoggerFrom(ctx).V(1).Info("Timeout while upgrading the BIOS version")
+	timedOut, err := utils.GetCondition(r.Conditions, biosVersion.Status.Conditions, constants.ConditionVersionUpgradeTimedOut)
+	if err != nil {
+		return false, fmt.Errorf("failed to get Condition for timeout of BIOS version upgrade: %w", err)
+	}
+	if err := r.Conditions.Update(
+		timedOut,
+		conditionutils.UpdateStatus(corev1.ConditionTrue),
+		conditionutils.UpdateReason(constants.ReasonVersionUpgradeTimedOut),
+		conditionutils.UpdateMessage(fmt.Sprintf("Timeout after: %v. upgradeIssuedAt: %v. timedOut on: %v", r.UpgradeTimeoutExpiry, startTime, time.Now().String())),
+	); err != nil {
+		return false, fmt.Errorf("failed to update upgrade timeout condition: %w", err)
+	}
+	return true, r.updateStatus(ctx, biosVersion, systemv1alpha1.BIOSVersionStateFailed, biosVersion.Status.UpgradeTask, timedOut)
 }
 
 // checkRebootTimeout fails the BIOSVersion upgrade if the server has not completed its reboot

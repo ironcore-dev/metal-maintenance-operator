@@ -46,12 +46,15 @@ const (
 // BMCVersionReconciler reconciles a BMCVersion object
 type BMCVersionReconciler struct {
 	client.Client
-	ManagerNamespace            string
-	DefaultProtocol             metalv1alpha1.ProtocolScheme
-	SkipCertValidation          bool
-	Scheme                      *runtime.Scheme
-	BMCOptions                  bmc.Options
-	ResyncInterval              time.Duration
+	ManagerNamespace   string
+	DefaultProtocol    metalv1alpha1.ProtocolScheme
+	SkipCertValidation bool
+	Scheme             *runtime.Scheme
+	BMCOptions         bmc.Options
+	ResyncInterval     time.Duration
+	// UpgradeTimeoutExpiry bounds how long an issued upgrade may take until it is verified.
+	// A value <= 0 disables the timeout.
+	UpgradeTimeoutExpiry        time.Duration
 	Conditions                  *conditionutils.Accessor
 	DefaultFailedAutoRetryCount int32
 	// MinBMCResetInterval is the minimum time that must have passed since a BMC's last
@@ -215,6 +218,12 @@ func (r *BMCVersionReconciler) reconcile(ctx context.Context, bmcVersion *basebo
 
 func (r *BMCVersionReconciler) ensureBMCVersionStateTransition(ctx context.Context, bmcVersion *baseboardv1alpha1.BMCVersion) (ctrl.Result, error) {
 	log := ctrl.LoggerFrom(ctx)
+
+	// Evaluated before the BMC is fetched, so an unreachable BMC cannot keep the upgrade InProgress forever.
+	if timedOut, err := r.checkUpgradeTimeout(ctx, bmcVersion); timedOut || err != nil {
+		return ctrl.Result{}, err
+	}
+
 	bmcObj, err := r.getBMCFromBMCVersion(ctx, bmcVersion)
 	if err != nil {
 		log.V(1).Info("Referred BMC object could not be fetched", "BMCVersion", bmcVersion.Name)
@@ -583,6 +592,35 @@ func (r *BMCVersionReconciler) handleUpgradeInProgressState(
 
 	log.V(1).Info("Unknown Conditions found", "Condition", condition.Type)
 	return ctrl.Result{}, nil
+}
+
+// checkUpgradeTimeout fails the BMCVersion if the upgrade has not been verified within
+// r.UpgradeTimeoutExpiry of being issued. This covers the upgrade task, the BMC reset and the
+// version verification, including a task the BMC no longer returns.
+
+func (r *BMCVersionReconciler) checkUpgradeTimeout(ctx context.Context, bmcVersion *baseboardv1alpha1.BMCVersion) (bool, error) {
+	if bmcVersion.Status.State != baseboardv1alpha1.BMCVersionStateInProgress {
+		return false, nil
+	}
+	issuedCondition := apimeta.FindStatusCondition(bmcVersion.Status.Conditions, constants.ConditionVersionUpgradeIssued)
+	if !utils.UpgradeTimeoutExceeded(issuedCondition, r.UpgradeTimeoutExpiry, time.Now()) {
+		return false, nil
+	}
+	startTime := issuedCondition.LastTransitionTime.Time
+	ctrl.LoggerFrom(ctx).V(1).Info("Timeout while upgrading the BMC version")
+	timedOut, err := utils.GetCondition(r.Conditions, bmcVersion.Status.Conditions, constants.ConditionVersionUpgradeTimedOut)
+	if err != nil {
+		return false, fmt.Errorf("failed to get Condition for timeout of BMC version upgrade: %w", err)
+	}
+	if err := r.Conditions.Update(
+		timedOut,
+		conditionutils.UpdateStatus(corev1.ConditionTrue),
+		conditionutils.UpdateReason(constants.ReasonVersionUpgradeTimedOut),
+		conditionutils.UpdateMessage(fmt.Sprintf("Timeout after: %v. upgradeIssuedAt: %v. timedOut on: %v", r.UpgradeTimeoutExpiry, startTime, time.Now().String())),
+	); err != nil {
+		return false, fmt.Errorf("failed to update upgrade timeout condition: %w", err)
+	}
+	return true, r.patchBMCVersionStatusAndCondition(ctx, bmcVersion, baseboardv1alpha1.BMCVersionStateFailed, bmcVersion.Status.UpgradeTask, timedOut)
 }
 
 // handleUpgradeTaskFetchFailure handles the BMC not returning the upgrade task. A task the BMC
