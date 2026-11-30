@@ -322,6 +322,7 @@ _Appears in:_
 | --- | --- | --- | --- |
 | `bmcUserRef` _[LocalObjectReference](https://kubernetes.io/docs/reference/generated/kubernetes-api/v1.35/#localobjectreference-v1-core)_ | BMCUserRef references the BMCUser this rotation was triggered for. |  |  |
 | `type` _[RotationStrategy](#rotationstrategy)_ | Type is the rotation strategy used for this rotation event. |  | Enum: [DualAccount SingleAccount] <br /> |
+| `factoryUserName` _string_ | FactoryUserName, when non-empty, identifies the factory/vendor account this<br />rotation targets. The rotation controller changes this account's password<br />rather than the owner BMCUser's password, and runs the connection test as<br />this user. Set only for TriggerReason=FactoryBootstrap rotations. |  |  |
 
 
 #### BMCUserRotationStatus
@@ -470,6 +471,7 @@ _Appears in:_
 | `accountLocked` _boolean_ | AccountLocked reflects whether the BMC has locked the account (e.g. after<br />repeated authentication failures). |  |  |
 | `conditions` _[Condition](https://kubernetes.io/docs/reference/generated/kubernetes-api/v1.35/#condition-v1-meta) array_ | Conditions reflects the current state of the BMCUser. |  |  |
 | `factoryAccountHandled` _boolean_ | FactoryAccountHandled records whether the factory account on this user's BMC has been<br />successfully handled (e.g. rotated) after bootstrap. Set by the BMCUserSet controller<br />once the FactoryBootstrap rotation succeeds. |  |  |
+| `originalFactorySecretRef` _[LocalObjectReference](https://kubernetes.io/docs/reference/generated/kubernetes-api/v1.35/#localobjectreference-v1-core)_ | OriginalFactorySecretRef references the break-glass BMCSecret containing the original<br />factory credential captured before FactoryBootstrap rotation began. Written once by the<br />BMCUserSet controller before the rotation object is created, so the original credential<br />is always recoverable even if the rotation fails. Protected from pruning.<br />Cleared when the rotation succeeds and RetainCredential=false. |  |  |
 
 
 #### BMCUserTemplate

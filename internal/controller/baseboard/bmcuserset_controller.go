@@ -952,38 +952,90 @@ func (r *BMCUserSetReconciler) createFactoryRotation(
 	activeAdmin *baseboardv1alpha1.BMCUser,
 ) error {
 	log := ctrl.LoggerFrom(ctx)
+
+	// Step 1: resolve factory username and original password from the bootstrap secret.
 	factoryUserNames := set.Spec.FactoryAccount.UserNames
+	var originalPassword string
 	if len(factoryUserNames) == 0 && activeAdmin.Status.BootstrapSecretRef != nil {
 		bootstrapSecret := &metalv1alpha1.BMCSecret{}
 		if err := r.Get(ctx, client.ObjectKey{Name: activeAdmin.Status.BootstrapSecretRef.Name}, bootstrapSecret); err != nil {
 			return fmt.Errorf("BMC %s: failed to get bootstrap BMCSecret: %w", bmcObj.Name, err)
 		}
-		username, _, err := bmcutils.GetBMCCredentialsFromSecret(bootstrapSecret)
+		username, password, err := bmcutils.GetBMCCredentialsFromSecret(bootstrapSecret)
 		if err != nil {
 			return fmt.Errorf("BMC %s: failed to read bootstrap credentials: %w", bmcObj.Name, err)
 		}
 		factoryUserNames = []string{username}
+		originalPassword = password
 	}
+
+	if len(factoryUserNames) == 0 {
+		return fmt.Errorf("BMC %s: no factory userNames configured and no bootstrap secret available; cannot rotate factory account", bmcObj.Name)
+	}
+	factoryUserName := factoryUserNames[0]
 
 	operatorNames := make(map[string]bool, len(users))
 	for _, u := range users {
 		operatorNames[u.Spec.UserName] = true
 	}
-	for _, fu := range factoryUserNames {
-		if operatorNames[fu] {
-			log.Info("Factory username matches an operator username; skipping factory rotation",
-				"BMC", bmcObj.Name, "FactoryUser", fu)
-			return nil
+	if operatorNames[factoryUserName] {
+		log.Info("Factory username matches an operator username; skipping factory rotation",
+			"BMC", bmcObj.Name, "FactoryUser", factoryUserName)
+		return nil
+	}
+
+	// Step 2: persist the original factory credential as an immutable break-glass secret
+	// before creating the rotation object. This guarantees the original credential is
+	// always recoverable even if the connection test fails or the operator crashes.
+	// If OriginalFactorySecretRef is already set (crash-restart path), skip creation.
+	if activeAdmin.Status.OriginalFactorySecretRef == nil {
+		retainCredential := set.Spec.FactoryAccount.RetainCredential == nil || *set.Spec.FactoryAccount.RetainCredential
+		if retainCredential && originalPassword != "" {
+			sanitizedUser := strings.ToLower(strings.NewReplacer("_", "-", " ", "-").Replace(factoryUserName))
+			breakGlassName := bmcObj.Name + "-" + sanitizedUser + "-original-break-glass"
+			breakGlassSecret := &metalv1alpha1.BMCSecret{
+				ObjectMeta: metav1.ObjectMeta{
+					Name: breakGlassName,
+					Labels: map[string]string{
+						credentialRoleLabel: credentialRoleBreakGlass,
+					},
+				},
+			}
+			_, err := controllerutil.CreateOrPatch(ctx, r.Client, breakGlassSecret, func() error {
+				breakGlassSecret.Data = map[string][]byte{
+					metalv1alpha1.BMCSecretUsernameKeyName: []byte(factoryUserName),
+					metalv1alpha1.BMCSecretPasswordKeyName: []byte(originalPassword),
+				}
+				if breakGlassSecret.Immutable == nil {
+					breakGlassSecret.Immutable = func() *bool { v := true; return &v }()
+				}
+				return controllerutil.SetControllerReference(activeAdmin, breakGlassSecret, r.Scheme)
+			})
+			if err != nil {
+				return fmt.Errorf("BMC %s: failed to create original break-glass BMCSecret: %w", bmcObj.Name, err)
+			}
+
+			// Step 3: persist OriginalFactorySecretRef before creating the rotation so
+			// that a crash between here and rotation creation leaves a recoverable state.
+			userBase := activeAdmin.DeepCopy()
+			activeAdmin.Status.OriginalFactorySecretRef = &corev1.LocalObjectReference{Name: breakGlassName}
+			if err := r.Status().Patch(ctx, activeAdmin, client.MergeFrom(userBase)); err != nil {
+				return fmt.Errorf("BMC %s: failed to persist OriginalFactorySecretRef on BMCUser: %w", bmcObj.Name, err)
+			}
+			log.Info("Persisted original factory break-glass secret", "BMC", bmcObj.Name, "Secret", breakGlassName)
 		}
 	}
 
+	// Step 4: create the rotation with FactoryUserName set so the rotation controller
+	// knows which account to change and which credential to connection-test.
 	rotation := &baseboardv1alpha1.BMCUserRotation{
 		ObjectMeta: metav1.ObjectMeta{
 			GenerateName: activeAdmin.Name + "-factory-",
 		},
 		Spec: baseboardv1alpha1.BMCUserRotationSpec{
-			BMCUserRef: corev1.LocalObjectReference{Name: activeAdmin.Name},
-			Type:       baseboardv1alpha1.RotationStrategySingleAccount,
+			BMCUserRef:      corev1.LocalObjectReference{Name: activeAdmin.Name},
+			Type:            baseboardv1alpha1.RotationStrategySingleAccount,
+			FactoryUserName: factoryUserName,
 		},
 	}
 	if err := controllerutil.SetControllerReference(activeAdmin, rotation, r.Scheme); err != nil {
@@ -999,7 +1051,7 @@ func (r *BMCUserSetReconciler) createFactoryRotation(
 	if err := r.Status().Patch(ctx, rotation, client.MergeFrom(rotBase)); err != nil {
 		return fmt.Errorf("BMC %s: failed to record factory rotation trigger in status: %w", bmcObj.Name, err)
 	}
-	log.Info("Created FactoryBootstrap BMCUserRotation", "BMC", bmcObj.Name, "Rotation", rotation.Name)
+	log.Info("Created FactoryBootstrap BMCUserRotation", "BMC", bmcObj.Name, "Rotation", rotation.Name, "FactoryUser", factoryUserName)
 	return nil
 }
 
@@ -1018,13 +1070,27 @@ func (r *BMCUserSetReconciler) completeFactoryRotation(
 	}
 
 	if activeAdmin.Status.BootstrapSecretRef != nil {
-		if err := r.maybeDeleteBootstrapSecret(ctx, bmcObj, activeAdmin.Status.BootstrapSecretRef.Name, rotationList); err != nil {
+		if err := r.maybeDeleteBootstrapSecret(ctx, bmcObj, activeAdmin, activeAdmin.Status.BootstrapSecretRef.Name, rotationList); err != nil {
 			return err
+		}
+	}
+
+	// Clean up the original break-glass secret when RetainCredential=false (the new
+	// break-glass from handleFactoryRotationCredential is already deleted in that case).
+	// When RetainCredential=true (the default) both original and new secrets are kept.
+	retainCredential := set.Spec.FactoryAccount.RetainCredential == nil || *set.Spec.FactoryAccount.RetainCredential
+	if !retainCredential && activeAdmin.Status.OriginalFactorySecretRef != nil {
+		origSecret := &metalv1alpha1.BMCSecret{}
+		if err := r.Get(ctx, client.ObjectKey{Name: activeAdmin.Status.OriginalFactorySecretRef.Name}, origSecret); err == nil {
+			if err := r.Delete(ctx, origSecret); client.IgnoreNotFound(err) != nil {
+				return fmt.Errorf("BMC %s: failed to delete original break-glass BMCSecret: %w", bmcObj.Name, err)
+			}
 		}
 	}
 
 	userBase := activeAdmin.DeepCopy()
 	activeAdmin.Status.FactoryAccountHandled = true
+	activeAdmin.Status.OriginalFactorySecretRef = nil
 	if err := r.Status().Patch(ctx, activeAdmin, client.MergeFrom(userBase)); err != nil {
 		return fmt.Errorf("BMC %s: failed to set FactoryAccountHandled on BMCUser: %w", bmcObj.Name, err)
 	}
@@ -1064,6 +1130,7 @@ func (r *BMCUserSetReconciler) handleFactoryRotationCredential(
 func (r *BMCUserSetReconciler) maybeDeleteBootstrapSecret(
 	ctx context.Context,
 	bmcObj *metalv1alpha1.BMC,
+	activeAdmin *baseboardv1alpha1.BMCUser,
 	bootstrapSecretName string,
 	rotationList *baseboardv1alpha1.BMCUserRotationList,
 ) error {
@@ -1077,6 +1144,12 @@ func (r *BMCUserSetReconciler) maybeDeleteBootstrapSecret(
 				break
 			}
 		}
+	}
+	// Guard: do not delete if the bootstrap secret is also the original break-glass
+	// (they are usually different objects, but protect against accidental overlap).
+	if !inUse && activeAdmin.Status.OriginalFactorySecretRef != nil &&
+		activeAdmin.Status.OriginalFactorySecretRef.Name == bootstrapSecretName {
+		inUse = true
 	}
 	if inUse {
 		return nil

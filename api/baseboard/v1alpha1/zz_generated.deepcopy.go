@@ -10,7 +10,7 @@ package v1alpha1
 import (
 	"github.com/ironcore-dev/metal-maintenance-operator/api"
 	apiv1alpha1 "github.com/ironcore-dev/metal-operator/api/v1alpha1"
-	v1 "k8s.io/api/core/v1"
+	"k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
 )
@@ -631,6 +631,11 @@ func (in *BMCUserStatus) DeepCopyInto(out *BMCUserStatus) {
 		for i := range *in {
 			(*in)[i].DeepCopyInto(&(*out)[i])
 		}
+	}
+	if in.OriginalFactorySecretRef != nil {
+		in, out := &in.OriginalFactorySecretRef, &out.OriginalFactorySecretRef
+		*out = new(v1.LocalObjectReference)
+		**out = **in
 	}
 }
 

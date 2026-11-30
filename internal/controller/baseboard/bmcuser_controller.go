@@ -1113,6 +1113,7 @@ func (r *BMCUserReconciler) pruneRotationHistory(ctx context.Context, user *base
 //   - Spec.BMCSecretRef (desired credential)
 //   - Status.EffectiveBMCSecretRef (current working credential)
 //   - Status.BootstrapSecretRef (factory credential for peer bootstrap)
+//   - Status.OriginalFactorySecretRef (original factory credential before FactoryBootstrap rotation)
 //   - BMC.Spec.BMCSecretRef (live credential used by all operator controllers)
 //   - Any in-flight BMCUserRotation's Status.NewSecretRef
 //   - Secrets labelled baseboard.metal.ironcore.dev/bmcuserrotation-name=<name>
@@ -1130,6 +1131,9 @@ func (r *BMCUserReconciler) pruneOldSecrets(ctx context.Context, user *baseboard
 	}
 	if user.Status.BootstrapSecretRef != nil {
 		protected[user.Status.BootstrapSecretRef.Name] = true
+	}
+	if user.Status.OriginalFactorySecretRef != nil {
+		protected[user.Status.OriginalFactorySecretRef.Name] = true
 	}
 	if bmcObj != nil {
 		protected[bmcObj.Spec.BMCSecretRef.Name] = true
