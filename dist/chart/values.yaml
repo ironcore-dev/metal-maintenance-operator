@@ -43,9 +43,8 @@ manager:
 
   ## Additional environment variables for the manager container.
   ##
-  ## POD_NAMESPACE is always injected so the telemetry pipeline and
-  ## leader-election can locate their ConfigMap in-cluster without
-  ## requiring explicit flag overrides.
+  ## POD_NAMESPACE is always injected so leader-election can locate its
+  ## ConfigMap in-cluster without requiring explicit flag overrides.
   ##
   env:
     - name: POD_NAMESPACE
@@ -231,97 +230,6 @@ prometheus:
 networkPolicy:
   enabled: false
 
-## Telemetry pipeline configuration.
-##
-## The pipeline itself is gated by the operator binary's --enable-telemetry
-## flag; this section controls the chart's view of associated resources.
-##
-telemetry:
-  events:
-    # Install a Service exposing the operator's :9092 event receiver so
-    # BMCs can POST events to a stable DNS name. Leave true even when
-    # --enable-telemetry is off: the Service is a no-op until the
-    # listener binds, and removing it later would force a Service-name
-    # change in --telemetry-receiver-url. Operators who never run the
-    # telemetry pipeline can set this to false to save the resource.
-    serviceEnabled: true
-    # Port the Service exposes; should match the targetPort baked into
-    # manager.ports[*].containerPort.
-    port: 9092
-    # Expose the event receiver via the same Ingress as the operator.
-    # When enabled, a /serverevents path is added to the Ingress so
-    # BMCs outside the cluster can POST Redfish events (alerts and
-    # MetricReports) through the ingress controller.
-    # Requires ingress.enabled: true.
-    # Gardener automatically creates a NetworkPolicy allowing the
-    # ingress controller to reach port 9092 once this path is present.
-    ingress:
-      enabled: false
-
-  ## Telemetry collector ConfigMap configuration.
-  ## Creates the ConfigMap the operator reads to configure Redfish event
-  ## subscriptions and pipeline health checks (--telemetry-config-name /
-  ## --telemetry-config-namespace flags).
-  ##
-  config:
-    ## Set to true to create the telemetry-collector-config ConfigMap.
-    ##
-    enabled: false
-    ## Name of the ConfigMap; must match --telemetry-config-name (default: telemetry-collector-config).
-    ##
-    configMapName: "telemetry-collector-config"
-    ## Namespace where the ConfigMap is deployed; must match --telemetry-config-namespace.
-    ## Defaults to the Helm release namespace when empty.
-    ##
-    namespace: ""
-    ## How often the operator re-verifies Redfish subscriptions. Bounds: 5s – 24h.
-    ##
-    subscriptionReconcileInterval: "10m"
-    ## Per-Redfish-operation deadline for subscription management. Bounds: 1s – 10m.
-    ##
-    perBMCTimeout: "30s"
-    ## End-to-end health check interval; leave empty to disable. Bounds: 1m – 7d.
-    ##
-    testEventInterval: ""
-    ## Timeout for the health check round-trip. Bounds: 5s – 5m.
-    ##
-    testEventTimeout: ""
-    ## Vendor/model rows that opt OUT of event-based subscription (exclusions).
-    ## See config/telemetry/configmap.yaml for full field documentation.
-    ##
-    excludeHardware: []
-    ## Named map of vendor/model rows that opt into event-based subscription.
-    ## Keys are arbitrary identifiers used only for Helm merge; they do not
-    ## appear in the rendered ConfigMap.  Because Helm merges maps (unlike
-    ## lists, which are replaced), end-users can add entries in their own
-    ## values.yaml without repeating the defaults:
-    ##
-    ##   testEventOverrides:
-    ##     dell-r840:
-    ##       vendor: "Dell Inc."
-    ##       models: ["PowerEdge R840"]
-    ##       testMessageId: "Storage.1.0.DriveFailed"
-    ##       testSeverity: "Informational"
-    ##
-    ## See config/telemetry/configmap.yaml for full field documentation.
-    ##
-    testEventOverrides:
-      dell:
-        vendor: "Dell Inc."
-        models: ["*"]
-        testMessageId: "FAN.1.0.FAN0001"
-        testSeverity: "Informational"
-      hpe:
-        vendor: "HPE"
-        models: ["*"]
-        testMessageId: "iLOEvents.1.0.TestAlert"
-        testSeverity: "OK"
-        testOriginOfCondition: "/redfish/v1/Managers/1"
-      lenovo:
-        vendor: "Lenovo"
-        models: ["*"]
-        testMessageId: "EventRegistry.1.0.0.FQXSPCA0012I"
-
 ## Additional Secret resources to render in the release namespace.
 ## Useful for operator-pattern credentials (e.g. Gardener token-requestor secrets).
 ##
@@ -349,10 +257,8 @@ sanitization:
   reportBaseURL: "http://metal-maintenance-operator.${RELEASE_NAMESPACE}.svc.cluster.local:8082"
 
 ## Ingress and Service for this operator's external-facing endpoints.
-## A single Ingress on the configured domain hosts two backends:
+## A single Ingress on the configured domain hosts:
 ##   /             → port 8082 (sanitization report callback for sanitizer pods)
-##   /serverevents → port 9092 (Redfish push receiver for BMC alerts and MetricReports,
-##                              when telemetry.events.ingress.enabled is also true)
 ## Set enabled: true and provide domain to deploy the Ingress.
 ##
 ingress:

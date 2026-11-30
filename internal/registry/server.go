@@ -24,7 +24,7 @@ import (
 
 const DefaultStaleEntryTTL = 10 * time.Minute
 
-// maxRegistryBodyBytes caps registration payloads at 1 MiB, matching telemetry events.
+// maxRegistryBodyBytes caps registration payloads at 1 MiB.
 const maxRegistryBodyBytes = 1 << 20
 
 // MaxClockSkew allows small differences between the probe and manager clocks.

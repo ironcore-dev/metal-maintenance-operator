@@ -15,13 +15,6 @@ rules:
 - apiGroups:
   - ""
   resources:
-  - events
-  verbs:
-  - create
-  - patch
-- apiGroups:
-  - ""
-  resources:
   - secrets
   verbs:
   - create
@@ -136,12 +129,6 @@ rules:
   - patch
   - update
   - watch
-- apiGroups:
-  - metal.ironcore.dev
-  resources:
-  - bmcs/finalizers
-  verbs:
-  - update
 - apiGroups:
   - metal.ironcore.dev
   resources:
