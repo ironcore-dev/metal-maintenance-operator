@@ -162,6 +162,29 @@ func (r *FirmwareUpdateReconciler) repositoryCheckInterval() time.Duration {
 	return config.DefaultRepositoryCheckInterval
 }
 
+// repositoryCheckJobTimeout returns the live ConfigMap-overridden
+// RepositoryCheckJobTimeout, or config.DefaultRepositoryCheckJobTimeout when
+// no override is set.
+func (r *FirmwareUpdateReconciler) repositoryCheckJobTimeout() time.Duration {
+	if r.ConfigLoader != nil {
+		if cfg := r.ConfigLoader.Config(); cfg != nil && cfg.RepositoryCheckJobTimeout != nil {
+			return *cfg.RepositoryCheckJobTimeout
+		}
+	}
+	return config.DefaultRepositoryCheckJobTimeout
+}
+
+// maxCheckJobRetries returns the live ConfigMap-overridden MaxCheckJobRetries,
+// or config.DefaultMaxCheckJobRetries when no override is set.
+func (r *FirmwareUpdateReconciler) maxCheckJobRetries() int32 {
+	if r.ConfigLoader != nil {
+		if cfg := r.ConfigLoader.Config(); cfg != nil && cfg.MaxCheckJobRetries != nil {
+			return *cfg.MaxCheckJobRetries
+		}
+	}
+	return config.DefaultMaxCheckJobRetries
+}
+
 // +kubebuilder:rbac:groups=system.metal.ironcore.dev,resources=firmwareupdates,verbs=get;list;watch;create;update;patch;delete
 // +kubebuilder:rbac:groups=system.metal.ironcore.dev,resources=firmwareupdates/status,verbs=get;update;patch
 // +kubebuilder:rbac:groups=system.metal.ironcore.dev,resources=firmwareupdates/finalizers,verbs=update

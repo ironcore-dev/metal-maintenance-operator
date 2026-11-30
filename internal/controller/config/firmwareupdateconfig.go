@@ -33,6 +33,10 @@ const (
 	maxFirmwareUpdateScheduledJobPowerOnTimeout = 24 * time.Hour
 
 	maxFirmwareUpdateRepositoryCheckInterval = 7 * 24 * time.Hour
+
+	maxFirmwareUpdateRepositoryCheckJobTimeout = 24 * time.Hour
+
+	maxFirmwareUpdateMaxCheckJobRetries = 10
 )
 
 // Built-in defaults for FirmwareUpdateConfig's fields, used by the
@@ -45,6 +49,8 @@ const (
 	DefaultMinBMCResetInterval         = 24 * time.Hour
 	DefaultScheduledJobPowerOnTimeout  = 30 * time.Minute
 	DefaultRepositoryCheckInterval     = 24 * time.Hour
+	DefaultRepositoryCheckJobTimeout   = 2 * time.Hour
+	DefaultMaxCheckJobRetries          = int32(3)
 )
 
 // FirmwareUpdateConfig is the optional ConfigMap-delivered schema for tuning
@@ -82,6 +88,19 @@ type FirmwareUpdateConfig struct {
 	// FirmwareUpdate sits in the Completed state. A value <= 0 disables the
 	// gate (checks are re-issued on every reconcile).
 	RepositoryCheckInterval *time.Duration `yaml:"repositoryCheckInterval,omitempty"`
+
+	// RepositoryCheckJobTimeout is the wall-clock deadline for a single
+	// in-flight repository-check job, anchored to when the job was issued
+	// (RepositoryCheckIssued.LastTransitionTime). If the job has not completed
+	// within this duration it is abandoned and re-issued on the next reconcile.
+	// A value <= 0 disables the timeout. Valid range: 0 to 24h.
+	RepositoryCheckJobTimeout *time.Duration `yaml:"repositoryCheckJobTimeout,omitempty"`
+
+	// MaxCheckJobRetries is the maximum number of consecutive repository-check
+	// job timeouts before the FirmwareUpdate is transitioned to Failed. The
+	// existing RetryPolicy on the spec then handles full retries from scratch.
+	// A value <= 0 disables the limit. Valid range: 0-10.
+	MaxCheckJobRetries *int32 `yaml:"maxCheckJobRetries,omitempty"`
 }
 
 // ParseFirmwareUpdateConfig decodes raw YAML from the ConfigMap's data field
@@ -129,6 +148,12 @@ func ValidateFirmwareUpdateConfig(cfg *FirmwareUpdateConfig) field.ErrorList {
 		errs = append(errs, field.Invalid(root.Child("repositoryCheckInterval"), cfg.RepositoryCheckInterval.String(),
 			fmt.Sprintf("must be <= %s (a value <= 0 disables the gate)", maxFirmwareUpdateRepositoryCheckInterval)))
 	}
+	if cfg.RepositoryCheckJobTimeout != nil && *cfg.RepositoryCheckJobTimeout > maxFirmwareUpdateRepositoryCheckJobTimeout {
+		errs = append(errs, field.Invalid(root.Child("repositoryCheckJobTimeout"), cfg.RepositoryCheckJobTimeout.String(),
+			fmt.Sprintf("must be <= %s (a value <= 0 disables the timeout)", maxFirmwareUpdateRepositoryCheckJobTimeout)))
+	}
+	errs = validateInt32Range(errs, root.Child("maxCheckJobRetries"), cfg.MaxCheckJobRetries,
+		0, maxFirmwareUpdateMaxCheckJobRetries)
 
 	return errs
 }
