@@ -297,6 +297,16 @@ func (r *FirmwareUpdateReconciler) reconcile(ctx context.Context, fw *systemv1al
 	if ttlResult, deleted, err := r.handleTTL(ctx, fw); err != nil || deleted {
 		return ctrl.Result{}, err
 	} else if ttlResult.RequeueAfter > 0 {
+		// TTL is set but hasn't elapsed yet. Run ServerMaintenance cleanup so a
+		// Completed FirmwareUpdate with a TTL doesn't hold the server Parked until
+		// the TTL fires. Readiness-gate checks (which protect active sibling
+		// workflows) run inside transitionState and are skipped here intentionally:
+		// a TTL-bearing resource has already finished and no longer drives siblings.
+		if fw.Status.State == systemv1alpha1.FirmwareUpdateStateCompleted {
+			if err := r.cleanupServerMaintenanceReferences(ctx, fw); err != nil {
+				return ctrl.Result{}, err
+			}
+		}
 		return ttlResult, nil
 	}
 
