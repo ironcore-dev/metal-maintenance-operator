@@ -1770,6 +1770,7 @@ _Appears in:_
 | `componentJobs` _[RepositoryJob](#repositoryjob) array_ | ComponentJobs contains the state of the per-component jobs spawned by the current pass's apply job. |  |  |
 | `componentJobsSummary` _[ComponentJobsSummary](#componentjobssummary)_ | ComponentJobsSummary tallies ComponentJobs by completion state. |  |  |
 | `baselineJobIDs` _string array_ | BaselineJobIDs contains the iDRAC job IDs present just before issuing the apply call for the<br />current pass, used to diff and discover newly spawned component jobs. A non-nil (possibly<br />empty) slice indicates the baseline has been captured for the current pass. |  |  |
+| `checkRetryCount` _integer_ | CheckRetryCount counts how many consecutive repository-check jobs have been<br />abandoned due to RepositoryCheckJobTimeout expiry. Reset to zero on the first<br />successful (non-timed-out) check completion. |  |  |
 
 
 #### DellShareType
