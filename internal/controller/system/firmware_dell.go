@@ -163,56 +163,15 @@ func (dh *dellHandler) processRepositoryCheck(ctx context.Context, updater bmc.F
 	// Unlike checkProgressDeadline (which measures inactivity), this fires even
 	// when Dell's PercentComplete is ticking forward — it bounds total job
 	// duration, not progress rate.
-	if timeout := r.repositoryCheckJobTimeout(); timeout > 0 {
-		age := time.Since(checkIssued.LastTransitionTime.Time)
-		if age > timeout {
-			retryCount := int32(0)
-			if fw.Status.DellStatus != nil {
-				retryCount = fw.Status.DellStatus.CheckRetryCount
-			}
-			maxRetries := r.maxCheckJobRetries()
-			log.Info("Repository check job timed out",
-				"Server", server.Name, "JobID", checkJobID(fw),
-				"Age", age, "Timeout", timeout,
-				"CheckRetryCount", retryCount, "MaxCheckJobRetries", maxRetries)
-			if maxRetries > 0 && retryCount >= maxRetries {
-				log.Info("Maximum check job retries exceeded, marking as Failed",
-					"Server", server.Name, "CheckRetryCount", retryCount)
-				if err := r.Conditions.Update(
-					checkIssued,
-					conditionutils.UpdateStatus(corev1.ConditionFalse),
-					conditionutils.UpdateReason(ReasonRepositoryCheckFailed),
-					conditionutils.UpdateMessage(fmt.Sprintf("Repository check job timed out after %s (%d retries exhausted)", timeout, retryCount)),
-				); err != nil {
-					return false, fmt.Errorf("failed to update RepositoryCheckIssued condition: %w", err)
-				}
-				return false, r.patchProgress(ctx, fw, systemv1alpha1.FirmwareUpdateStateFailed, checkIssued, func(status *systemv1alpha1.FirmwareUpdateStatus) {
-					dellStatus(status).CheckRetryCount = retryCount
-				})
-			}
-			// Abandon the job: reset RepositoryCheckIssued to False so the next
-			// reconcile enters issueRepositoryCheck fresh with a new job ID.
-			if err := r.Conditions.Update(
-				checkIssued,
-				conditionutils.UpdateStatus(corev1.ConditionFalse),
-				conditionutils.UpdateReason(ReasonRepositoryCheckFailed),
-				conditionutils.UpdateMessage(fmt.Sprintf("Repository check job timed out after %s, re-issuing", timeout)),
-			); err != nil {
-				return false, fmt.Errorf("failed to reset RepositoryCheckIssued condition: %w", err)
-			}
-			return false, r.patchProgress(ctx, fw, fw.Status.State, checkIssued, func(status *systemv1alpha1.FirmwareUpdateStatus) {
-				dellStatus(status).CheckRetryCount = retryCount + 1
-				dellStatus(status).CheckJob = nil
-			})
-		}
-	}
+	// NOTE: polling happens first inside pollRepositoryCheck so a job that
+	// completes after the deadline is handled normally rather than discarded.
 
 	checkCompleted, err := utils.GetCondition(r.Conditions, fw.Status.Conditions, ConditionRepositoryCheckCompleted)
 	if err != nil {
 		return false, err
 	}
 	log.V(1).Info("RepositoryCheck issued, polling for completion", "Server", server.Name, "JobID", checkJobID(fw))
-	return dh.pollRepositoryCheck(ctx, updater, fw, r, server, checkCompleted, wasCompleted)
+	return dh.pollRepositoryCheck(ctx, updater, fw, r, server, checkIssued, checkCompleted, wasCompleted)
 }
 
 // checkJobID returns the currently tracked repository-check job ID, or "" if
@@ -346,7 +305,66 @@ func (dh *dellHandler) issueRepositoryCheck(ctx context.Context, updater bmc.Fir
 	}, checkCompleted)
 }
 
-func (dh *dellHandler) pollRepositoryCheck(ctx context.Context, updater bmc.FirmwareUpdaterDell, fw *systemv1alpha1.FirmwareUpdate, r *FirmwareUpdateReconciler, server *metalv1alpha1.Server, condition *metav1.Condition, wasCompleted bool) (bool, error) {
+// handleCheckJobTimeout checks whether a running repository-check job has exceeded the
+// wall-clock timeout anchored to checkIssued.LastTransitionTime. Returns (timedOut, err):
+// when timedOut is false the caller should continue normal polling; when true, err is the
+// value to return directly to the reconciler (may be nil on clean transitions).
+func (dh *dellHandler) handleCheckJobTimeout(ctx context.Context, r *FirmwareUpdateReconciler, fw *systemv1alpha1.FirmwareUpdate, server *metalv1alpha1.Server, checkIssued *metav1.Condition, jobID string, wasCompleted bool) (timedOut bool, err error) {
+	timeout := r.repositoryCheckJobTimeout()
+	if timeout <= 0 {
+		return false, nil
+	}
+	age := time.Since(checkIssued.LastTransitionTime.Time)
+	if age <= timeout {
+		return false, nil
+	}
+	log := ctrl.LoggerFrom(ctx)
+	retryCount := int32(0)
+	if fw.Status.DellStatus != nil {
+		retryCount = fw.Status.DellStatus.CheckRetryCount
+	}
+	maxRetries := r.maxCheckJobRetries()
+	log.Info("Repository check job timed out",
+		"Server", server.Name, "JobID", jobID,
+		"Age", age, "Timeout", timeout,
+		"CheckRetryCount", retryCount, "MaxCheckJobRetries", maxRetries)
+	if maxRetries > 0 && retryCount >= maxRetries {
+		log.Info("Maximum check job retries exceeded, marking as Failed",
+			"Server", server.Name, "CheckRetryCount", retryCount)
+		if wasCompleted {
+			if pErr := utils.PatchServerCondition(ctx, r.Client, server, fw.Spec.CompletionConditionType, metav1.ConditionUnknown, ReasonRepositoryCheckFailed, fmt.Sprintf("FirmwareUpdate %s repository recheck timed out: %d retries exhausted", fw.Name, retryCount)); pErr != nil {
+				return true, pErr
+			}
+		}
+		if cErr := r.Conditions.Update(
+			checkIssued,
+			conditionutils.UpdateStatus(corev1.ConditionFalse),
+			conditionutils.UpdateReason(ReasonRepositoryCheckFailed),
+			conditionutils.UpdateMessage(fmt.Sprintf("Repository check job timed out after %s (%d retries exhausted)", timeout, retryCount)),
+		); cErr != nil {
+			return true, fmt.Errorf("failed to update RepositoryCheckIssued condition: %w", cErr)
+		}
+		return true, r.patchProgress(ctx, fw, systemv1alpha1.FirmwareUpdateStateFailed, checkIssued, func(status *systemv1alpha1.FirmwareUpdateStatus) {
+			dellStatus(status).CheckRetryCount = retryCount
+		})
+	}
+	// Abandon the job: reset RepositoryCheckIssued to False so the next
+	// reconcile enters issueRepositoryCheck fresh with a new job ID.
+	if cErr := r.Conditions.Update(
+		checkIssued,
+		conditionutils.UpdateStatus(corev1.ConditionFalse),
+		conditionutils.UpdateReason(ReasonRepositoryCheckFailed),
+		conditionutils.UpdateMessage(fmt.Sprintf("Repository check job timed out after %s, re-issuing", timeout)),
+	); cErr != nil {
+		return true, fmt.Errorf("failed to reset RepositoryCheckIssued condition: %w", cErr)
+	}
+	return true, r.patchProgress(ctx, fw, fw.Status.State, checkIssued, func(status *systemv1alpha1.FirmwareUpdateStatus) {
+		dellStatus(status).CheckRetryCount = retryCount + 1
+		dellStatus(status).CheckJob = nil
+	})
+}
+
+func (dh *dellHandler) pollRepositoryCheck(ctx context.Context, updater bmc.FirmwareUpdaterDell, fw *systemv1alpha1.FirmwareUpdate, r *FirmwareUpdateReconciler, server *metalv1alpha1.Server, checkIssued *metav1.Condition, condition *metav1.Condition, wasCompleted bool) (bool, error) {
 	log := ctrl.LoggerFrom(ctx)
 	if fw.Status.DellStatus == nil || fw.Status.DellStatus.CheckJob == nil || fw.Status.DellStatus.CheckJob.JobID == "" {
 		return false, fmt.Errorf("missing check job ID while polling repository check")
@@ -361,6 +379,12 @@ func (dh *dellHandler) pollRepositoryCheck(ctx context.Context, updater bmc.Firm
 
 	if !job.IsTerminal() {
 		log.V(1).Info("Repository check job still in progress", "JobID", job.ID, "State", job.State, "PercentComplete", job.PercentComplete, "Message", job.Message)
+		// Wall-clock timeout check: apply only to a confirmed running job, so a
+		// job that completes after the deadline is handled normally rather than
+		// discarded.
+		if timedOut, tErr := dh.handleCheckJobTimeout(ctx, r, fw, server, checkIssued, job.ID, wasCompleted); timedOut {
+			return false, tErr
+		}
 		return true, r.patchProgress(ctx, fw, fw.Status.State, nil, func(status *systemv1alpha1.FirmwareUpdateStatus) {
 			dellStatus(status).CheckJob = &repoJob
 		})
