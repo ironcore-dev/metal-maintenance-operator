@@ -2,11 +2,9 @@
 // SPDX-License-Identifier: Apache-2.0
 
 // Package configloader provides a generic, live-reloading ConfigMap-backed
-// configuration loader for controllers. It is modeled on the telemetry
-// pipeline's bespoke ConfigLoader (internal/telemetry/runtime/config_loader.go)
-// but is parameterized over the config type so any controller can adopt the
-// same watch/atomic-swap/keep-last-good-on-failure behavior without
-// duplicating it.
+// configuration loader for controllers. It is parameterized over the config
+// type so any controller can adopt the same watch/atomic-swap/keep-last-good-on-failure
+// behavior without duplicating it.
 //
 // Usage: instantiate a Loader[T] with a Parse function that decodes and
 // validates the ConfigMap's data, register it on the manager via mgr.Add,
