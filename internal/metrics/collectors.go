@@ -99,7 +99,9 @@ func (v *FirmwareStateCollector) Collect(ch chan<- prometheus.Metric) {
 		}
 
 		var allServers metalv1alpha1.ServerList
-		if v.client.List(ctx, &allServers) == nil {
+		if err := v.client.List(ctx, &allServers); err != nil {
+			ch <- prometheus.NewInvalidMetric(biosVersionDesc, err)
+		} else {
 			for i := range allServers.Items {
 				srv := &allServers.Items[i]
 				if _, ok := coveredServers[srv.Name]; ok {
@@ -145,7 +147,9 @@ func (v *FirmwareStateCollector) Collect(ch chan<- prometheus.Metric) {
 		}
 
 		var allBMCs metalv1alpha1.BMCList
-		if v.client.List(ctx, &allBMCs) == nil {
+		if err := v.client.List(ctx, &allBMCs); err != nil {
+			ch <- prometheus.NewInvalidMetric(bmcVersionDesc, err)
+		} else {
 			for i := range allBMCs.Items {
 				bmc := &allBMCs.Items[i]
 				if _, ok := coveredBMCs[bmc.Name]; ok {
