@@ -311,13 +311,6 @@ spec:
                       state:
                         type: string
                     type: object
-                  checkRetryCount:
-                    description: |-
-                      CheckRetryCount counts how many consecutive repository-check jobs have been
-                      abandoned due to RepositoryCheckJobTimeout expiry. Reset to zero on the first
-                      successful (non-timed-out) check completion.
-                    format: int32
-                    type: integer
                   componentJobs:
                     description: ComponentJobs contains the state of the per-component
                       jobs spawned by the current pass's apply job.
