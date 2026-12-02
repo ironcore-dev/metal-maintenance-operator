@@ -1,14 +1,12 @@
-// SPDX-FileCopyrightText: SAP SE or an SAP affiliate company and IronCore contributors
+// SPDX-FileCopyrightText: Contributors to the IronCore project
 // SPDX-License-Identifier: Apache-2.0
 
 // Package indexers centrally registers all controller-runtime field indexers
 // used across the operator's reconcilers.
 //
 // Registering every indexer here, unconditionally, from a single call in
-// cmd/main.go avoids indexes being tied to one particular controller or
-// feature (e.g. only registered when telemetry is enabled) while being
-// relied upon by another, unrelated reconciler — which previously caused
-// "Index with name field:... does not exist" errors at runtime.
+// cmd/main.go keeps indexers from being tied to one particular controller,
+// which previously caused "Index with name field:... does not exist" errors.
 package indexers
 
 import (
@@ -77,10 +75,9 @@ func RegisterAll(ctx context.Context, indexer client.FieldIndexer) error {
 		return err
 	}
 
-	// Consumed by BIOSSettingsReconciler.enqueueBiosSettingsByBMC as well as
-	// the telemetry critical-event/subscription pipeline (when enabled) —
+	// Consumed by BIOSSettingsReconciler.enqueueBiosSettingsByBMC —
 	// registered here unconditionally so it always exists regardless of
-	// which of those features is active.
+	// which features are active.
 	if err := indexer.IndexField(
 		ctx,
 		&metalv1alpha1.Server{},

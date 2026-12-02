@@ -1,14 +1,12 @@
-// SPDX-FileCopyrightText: SAP SE or an SAP affiliate company and IronCore contributors
+// SPDX-FileCopyrightText: Contributors to the IronCore project
 // SPDX-License-Identifier: Apache-2.0
 
 // Package config holds the optional ConfigMap-delivered schemas for tuning
 // individual controllers (one file per controller, e.g.
 // firmwareupdateconfig.go for FirmwareUpdate). Each schema is decoupled from
 // its controller/reconciler package so it can be parsed, validated, and
-// tested in isolation - mirroring the internal/telemetry/subscriptions vs
-// internal/telemetry/runtime split. This file holds the small amount of
-// strict-YAML-decode and bounds-validation logic shared across those
-// per-controller schemas.
+// tested in isolation. This file holds the shared strict-YAML-decode and
+// bounds-validation logic used across those per-controller schemas.
 package config
 
 import (

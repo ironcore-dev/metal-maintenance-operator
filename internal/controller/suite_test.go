@@ -1,4 +1,4 @@
-// SPDX-FileCopyrightText: SAP SE or an SAP affiliate company and IronCore contributors
+// SPDX-FileCopyrightText: Contributors to the IronCore project
 // SPDX-License-Identifier: Apache-2.0
 
 // Package controller hosts a combined envtest suite that runs the baseboard
@@ -24,8 +24,10 @@ import (
 	baseboardv1alpha1 "github.com/ironcore-dev/metal-maintenance-operator/api/baseboard/v1alpha1"
 	maintenancev1alpha1 "github.com/ironcore-dev/metal-maintenance-operator/api/maintenance/v1alpha1"
 	systemv1alpha1 "github.com/ironcore-dev/metal-maintenance-operator/api/system/v1alpha1"
+	"github.com/ironcore-dev/metal-maintenance-operator/internal/configloader"
 	"github.com/ironcore-dev/metal-maintenance-operator/internal/constants"
 	"github.com/ironcore-dev/metal-maintenance-operator/internal/controller/baseboard"
+	fwconfig "github.com/ironcore-dev/metal-maintenance-operator/internal/controller/config"
 	maintenancectrl "github.com/ironcore-dev/metal-maintenance-operator/internal/controller/maintenance"
 	"github.com/ironcore-dev/metal-maintenance-operator/internal/controller/system"
 	"github.com/ironcore-dev/metal-maintenance-operator/internal/testutil/simcontrollers"
@@ -153,7 +155,7 @@ func registerIndexFields(ctx context.Context, indexer client.FieldIndexer) error
 	return nil
 }
 
-func SetupTest(redfishMockServers []netip.AddrPort) *corev1.Namespace {
+func SetupTest(redfishMockServers []netip.AddrPort, mockServerOpts ...mockserver.Option) *corev1.Namespace {
 	ns := &corev1.Namespace{}
 
 	BeforeEach(func(ctx SpecContext) {
@@ -235,6 +237,28 @@ func SetupTest(redfishMockServers []netip.AddrPort) *corev1.Namespace {
 			Scheme: k8sManager.GetScheme(),
 		}).SetupWithManager(k8sManager)).To(Succeed())
 
+		firmwareUpdateResyncInterval := 10 * time.Millisecond
+		firmwareUpdateScheduledJobPowerOnTimeout := 1000 * time.Millisecond
+		firmwareUpdateDefaultFailedAutoRetryCount := int32(0)
+		firmwareUpdateMinBMCResetInterval := time.Duration(0)
+		firmwareUpdateConfigLoader := &configloader.Loader[fwconfig.FirmwareUpdateConfig]{}
+		firmwareUpdateConfigLoader.Set(&fwconfig.FirmwareUpdateConfig{
+			ResyncInterval:              &firmwareUpdateResyncInterval,
+			ScheduledJobPowerOnTimeout:  &firmwareUpdateScheduledJobPowerOnTimeout,
+			DefaultFailedAutoRetryCount: &firmwareUpdateDefaultFailedAutoRetryCount,
+			MinBMCResetInterval:         &firmwareUpdateMinBMCResetInterval,
+		})
+		Expect((&system.FirmwareUpdateReconciler{
+			Client:             k8sManager.GetClient(),
+			ManagerNamespace:   ns.Name,
+			DefaultProtocol:    metalv1alpha1.HTTPProtocolScheme,
+			SkipCertValidation: true,
+			Scheme:             k8sManager.GetScheme(),
+			Conditions:         accessor,
+			BMCOptions:         bmcOptions,
+			ConfigLoader:       firmwareUpdateConfigLoader,
+		}).SetupWithManager(k8sManager)).To(Succeed())
+
 		// simcontrollers.BMCReconciler/ServerReconciler mimic metal-operator's real
 		// BMC/Server controllers - which live in metal-operator's internal package
 		// and can't be imported - by syncing status (PowerState, FirmwareVersion,
@@ -257,11 +281,12 @@ func SetupTest(redfishMockServers []netip.AddrPort) *corev1.Namespace {
 			BMCOptions:         bmcOptions,
 		}).SetupWithManager(k8sManager)).To(Succeed())
 
+		opts := append([]mockserver.Option{mockserver.WithAuth()}, mockServerOpts...)
 		if len(redfishMockServers) > 0 {
 			mockServers = make([]*mockserver.MockServer, 0, len(redfishMockServers))
 			for _, serverAddr := range redfishMockServers {
 				By(fmt.Sprintf("Starting mock Redfish server %v", serverAddr))
-				ms := mockserver.NewMockServer(GinkgoLogr, serverAddr.String(), mockserver.WithAuth())
+				ms := mockserver.NewMockServer(GinkgoLogr, serverAddr.String(), opts...)
 				mockServers = append(mockServers, ms)
 				Expect(k8sManager.Add(manager.RunnableFunc(func(ctx context.Context) error {
 					if err := ms.Start(ctx); err != nil {
@@ -273,7 +298,7 @@ func SetupTest(redfishMockServers []netip.AddrPort) *corev1.Namespace {
 			}
 		} else {
 			By("Starting the default mock Redfish server")
-			ms := mockserver.NewMockServer(GinkgoLogr, fmt.Sprintf(":%d", MockServerPort), mockserver.WithAuth())
+			ms := mockserver.NewMockServer(GinkgoLogr, fmt.Sprintf(":%d", MockServerPort), opts...)
 			mockServers = []*mockserver.MockServer{ms}
 			Expect(k8sManager.Add(manager.RunnableFunc(func(ctx context.Context) error {
 				if err := ms.Start(ctx); err != nil {
@@ -305,6 +330,7 @@ func EnsureCleanState() {
 		&baseboardv1alpha1.BMCVersionList{},
 		&systemv1alpha1.BIOSSettingsList{},
 		&systemv1alpha1.BIOSVersionList{},
+		&systemv1alpha1.FirmwareUpdateList{},
 	}
 
 	for _, list := range objectLists {

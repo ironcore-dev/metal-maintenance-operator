@@ -168,6 +168,8 @@ spec:
                 description: SettingsFlow contains the settings sequence to apply
                   in the given order.
                 items:
+                  description: SettingsFlowItem defines one priority step in a settings
+                    application sequence.
                   properties:
                     name:
                       description: Name is the name of the flow item.
@@ -192,7 +194,14 @@ spec:
                   - name
                   - priority
                   type: object
+                maxItems: 64
                 type: array
+                x-kubernetes-validations:
+                - message: settingsFlow item names must be unique
+                  rule: self.all(a, self.filter(b, b.name == a.name).size() == 1)
+                - message: settingsFlow item priorities must be unique
+                  rule: self.all(a, self.filter(b, b.priority == a.priority).size()
+                    == 1)
               variables:
                 description: Variables is a list of variables that can be used in
                   the settings for templating.
@@ -209,8 +218,10 @@ spec:
                         variable value.
                       properties:
                         configMapKeyRef:
-                          description: ConfigMapKeyRef points to a namespaced ConfigMap
-                            key.
+                          description: |-
+                            ConfigMapKeyRef points to a namespaced ConfigMap key.
+                            The ConfigMap must carry the label metal.ironcore.dev/bmcsettings-variable-source=true,
+                            otherwise the reference is rejected.
                           properties:
                             key:
                               description: Key is the key within the referenced object.
@@ -280,8 +291,10 @@ spec:
                           - name
                           type: object
                         secretKeyRef:
-                          description: SecretKeyRef points to a namespaced Secret
-                            key.
+                          description: |-
+                            SecretKeyRef points to a namespaced Secret key.
+                            The Secret must carry the label metal.ironcore.dev/bmcsettings-variable-source=true,
+                            otherwise the reference is rejected.
                           properties:
                             key:
                               description: Key is the key within the referenced object.
@@ -638,6 +651,8 @@ spec:
                     description: SettingsFlow contains the settings sequence to apply
                       in the given order.
                     items:
+                      description: SettingsFlowItem defines one priority step in a
+                        settings application sequence.
                       properties:
                         name:
                           description: Name is the name of the flow item.
@@ -662,7 +677,15 @@ spec:
                       - name
                       - priority
                       type: object
+                    maxItems: 64
                     type: array
+                    x-kubernetes-validations:
+                    - message: settingsFlow item names must be unique
+                      rule: self.all(a, self.filter(b, b.name == a.name).size() ==
+                        1)
+                    - message: settingsFlow item priorities must be unique
+                      rule: self.all(a, self.filter(b, b.priority == a.priority).size()
+                        == 1)
                   variables:
                     description: Variables is a list of variables that can be used
                       in the settings for templating.
@@ -679,8 +702,10 @@ spec:
                             the variable value.
                           properties:
                             configMapKeyRef:
-                              description: ConfigMapKeyRef points to a namespaced
-                                ConfigMap key.
+                              description: |-
+                                ConfigMapKeyRef points to a namespaced ConfigMap key.
+                                The ConfigMap must carry the label metal.ironcore.dev/bmcsettings-variable-source=true,
+                                otherwise the reference is rejected.
                               properties:
                                 key:
                                   description: Key is the key within the referenced
@@ -752,8 +777,10 @@ spec:
                               - name
                               type: object
                             secretKeyRef:
-                              description: SecretKeyRef points to a namespaced Secret
-                                key.
+                              description: |-
+                                SecretKeyRef points to a namespaced Secret key.
+                                The Secret must carry the label metal.ironcore.dev/bmcsettings-variable-source=true,
+                                otherwise the reference is rejected.
                               properties:
                                 key:
                                   description: Key is the key within the referenced
@@ -1628,6 +1655,8 @@ spec:
                 description: SettingsFlow contains the settings sequence to apply
                   in the given order.
                 items:
+                  description: SettingsFlowItem defines one priority step in a settings
+                    application sequence.
                   properties:
                     name:
                       description: Name is the name of the flow item.
@@ -1652,7 +1681,14 @@ spec:
                   - name
                   - priority
                   type: object
+                maxItems: 64
                 type: array
+                x-kubernetes-validations:
+                - message: settingsFlow item names must be unique
+                  rule: self.all(a, self.filter(b, b.name == a.name).size() == 1)
+                - message: settingsFlow item priorities must be unique
+                  rule: self.all(a, self.filter(b, b.priority == a.priority).size()
+                    == 1)
               variables:
                 description: Variables is a list of variables that can be used in
                   the settings for templating.
@@ -1669,8 +1705,10 @@ spec:
                         variable value.
                       properties:
                         configMapKeyRef:
-                          description: ConfigMapKeyRef points to a namespaced ConfigMap
-                            key.
+                          description: |-
+                            ConfigMapKeyRef points to a namespaced ConfigMap key.
+                            The ConfigMap must carry the label metal.ironcore.dev/bmcsettings-variable-source=true,
+                            otherwise the reference is rejected.
                           properties:
                             key:
                               description: Key is the key within the referenced object.
@@ -1740,8 +1778,10 @@ spec:
                           - name
                           type: object
                         secretKeyRef:
-                          description: SecretKeyRef points to a namespaced Secret
-                            key.
+                          description: |-
+                            SecretKeyRef points to a namespaced Secret key.
+                            The Secret must carry the label metal.ironcore.dev/bmcsettings-variable-source=true,
+                            otherwise the reference is rejected.
                           properties:
                             key:
                               description: Key is the key within the referenced object.
@@ -1906,6 +1946,94 @@ spec:
                   made after failure.
                 format: int32
                 type: integer
+              flowState:
+                description: |-
+                  FlowState tracks the per-priority-step reconciliation state for settingsFlow items.
+                  Each entry corresponds to one priority level in spec.settingsFlow.
+                items:
+                  description: BMCSettingsFlowStatus describes the per-priority-step
+                    reconciliation state.
+                  properties:
+                    conditions:
+                      description: Conditions represents the latest observations of
+                        this flow step's progress.
+                      items:
+                        description: Condition contains details for one aspect of
+                          the current state of this API Resource.
+                        properties:
+                          lastTransitionTime:
+                            description: |-
+                              lastTransitionTime is the last time the condition transitioned from one status to another.
+                              This should be when the underlying condition changed.  If that is not known, then using the time when the API field changed is acceptable.
+                            format: date-time
+                            type: string
+                          message:
+                            description: |-
+                              message is a human readable message indicating details about the transition.
+                              This may be an empty string.
+                            maxLength: 32768
+                            type: string
+                          observedGeneration:
+                            description: |-
+                              observedGeneration represents the .metadata.generation that the condition was set based upon.
+                              For instance, if .metadata.generation is currently 12, but the .status.conditions[x].observedGeneration is 9, the condition is out of date
+                              with respect to the current state of the instance.
+                            format: int64
+                            minimum: 0
+                            type: integer
+                          reason:
+                            description: |-
+                              reason contains a programmatic identifier indicating the reason for the condition's last transition.
+                              Producers of specific condition types may define expected values and meanings for this field,
+                              and whether the values are considered a guaranteed API.
+                              The value should be a CamelCase string.
+                              This field may not be empty.
+                            maxLength: 1024
+                            minLength: 1
+                            pattern: ^[A-Za-z]([A-Za-z0-9_,:]*[A-Za-z0-9_])?$
+                            type: string
+                          status:
+                            description: status of the condition, one of True, False,
+                              Unknown.
+                            enum:
+                            - "True"
+                            - "False"
+                            - Unknown
+                            type: string
+                          type:
+                            description: type of condition in CamelCase or in foo.example.com/CamelCase.
+                            maxLength: 316
+                            pattern: ^([a-z0-9]([-a-z0-9]*[a-z0-9])?(\.[a-z0-9]([-a-z0-9]*[a-z0-9])?)*/)?(([A-Za-z0-9][-A-Za-z0-9_.]*)?[A-Za-z0-9])$
+                            type: string
+                        required:
+                        - lastTransitionTime
+                        - message
+                        - reason
+                        - status
+                        - type
+                        type: object
+                      type: array
+                    flowState:
+                      description: State is the current reconciliation state of this
+                        flow step.
+                      type: string
+                    lastAppliedTime:
+                      description: LastAppliedTime is the timestamp when this flow
+                        step was last successfully applied.
+                      format: date-time
+                      type: string
+                    name:
+                      description: Name identifies the flow step from the spec.
+                      type: string
+                    priority:
+                      description: Priority identifies the settings priority from
+                        the spec.
+                      format: int32
+                      type: integer
+                  required:
+                  - priority
+                  type: object
+                type: array
               observedGeneration:
                 description: ObservedGeneration is the most recent generation observed
                   by the controller.
@@ -2106,6 +2234,8 @@ spec:
                     description: SettingsFlow contains the settings sequence to apply
                       in the given order.
                     items:
+                      description: SettingsFlowItem defines one priority step in a
+                        settings application sequence.
                       properties:
                         name:
                           description: Name is the name of the flow item.
@@ -2130,7 +2260,15 @@ spec:
                       - name
                       - priority
                       type: object
+                    maxItems: 64
                     type: array
+                    x-kubernetes-validations:
+                    - message: settingsFlow item names must be unique
+                      rule: self.all(a, self.filter(b, b.name == a.name).size() ==
+                        1)
+                    - message: settingsFlow item priorities must be unique
+                      rule: self.all(a, self.filter(b, b.priority == a.priority).size()
+                        == 1)
                   variables:
                     description: Variables is a list of variables that can be used
                       in the settings for templating.
@@ -2147,8 +2285,10 @@ spec:
                             the variable value.
                           properties:
                             configMapKeyRef:
-                              description: ConfigMapKeyRef points to a namespaced
-                                ConfigMap key.
+                              description: |-
+                                ConfigMapKeyRef points to a namespaced ConfigMap key.
+                                The ConfigMap must carry the label metal.ironcore.dev/bmcsettings-variable-source=true,
+                                otherwise the reference is rejected.
                               properties:
                                 key:
                                   description: Key is the key within the referenced
@@ -2220,8 +2360,10 @@ spec:
                               - name
                               type: object
                             secretKeyRef:
-                              description: SecretKeyRef points to a namespaced Secret
-                                key.
+                              description: |-
+                                SecretKeyRef points to a namespaced Secret key.
+                                The Secret must carry the label metal.ironcore.dev/bmcsettings-variable-source=true,
+                                otherwise the reference is rejected.
                               properties:
                                 key:
                                   description: Key is the key within the referenced
@@ -2696,6 +2838,16 @@ spec:
           status:
             description: BMCUserStatus defines the observed state of BMCUser.
             properties:
+              accountEnabled:
+                description: |-
+                  AccountEnabled reflects whether the BMC account is enabled on the hardware.
+                  Nil means the state has not been observed yet.
+                type: boolean
+              accountLocked:
+                description: |-
+                  AccountLocked reflects whether the BMC has locked the account (e.g. after
+                  repeated authentication failures).
+                type: boolean
               bootstrapSecretRef:
                 description: |-
                   BootstrapSecretRef records the BMCSecret that was used for first contact with this BMC.
@@ -2931,12 +3083,18 @@ spec:
                   left untouched.
                 properties:
                   action:
-                    default: Rotate
+                    default: Disable
                     description: |-
-                      Action specifies what to do with the factory account.
-                      Only Rotate is supported at this time.
+                      Action specifies what to do with the factory account once both operator accounts are proven.
+                      Rotate changes the password (risky if interrupted; opt-in only). Disable sets Enabled=false on
+                      the BMC and, when RetainCredential is true (the default), stores a new random password in a
+                      break-glass BMCSecret before disabling (idempotent, reversible, recommended for production).
+                      None leaves the account untouched.
+                      Defaults to Disable.
                     enum:
                     - Rotate
+                    - Disable
+                    - None
                     type: string
                   ignoreVendors:
                     description: |-
@@ -3961,6 +4119,20 @@ spec:
           spec:
             description: FirmwareUpdateSpec defines the desired state of FirmwareUpdate.
             properties:
+              completionConditionType:
+                description: |-
+                  CompletionConditionType, if set, is the condition Type patched (status True) onto the
+                  related Server(s) once this resource reaches its terminal success state. Downstream
+                  resources can reference this Type in their own ReadinessGates to build a manual
+                  sequence across resources.
+                  Immutable once set: it can be patched from empty to a value, but not changed or cleared
+                  afterwards.
+                maxLength: 316
+                pattern: ^([a-z0-9]([-a-z0-9]*[a-z0-9])?(\.[a-z0-9]([-a-z0-9]*[a-z0-9])?)*/)?(([A-Za-z0-9][-A-Za-z0-9_.]*)?[A-Za-z0-9])$
+                type: string
+                x-kubernetes-validations:
+                - message: completionConditionType is immutable once set
+                  rule: oldSelf == '' || self == oldSelf
               dellRepository:
                 description: DellRepository describes the network share hosting the
                   Dell update repository/catalog.
@@ -4033,6 +4205,38 @@ spec:
                   progress before the update is marked Failed. Defaults to 3600 (1 hour).
                 format: int32
                 type: integer
+              readinessGates:
+                description: |-
+                  ReadinessGates is a list of Server conditions that must be satisfied before the
+                  controller starts applying this resource. Semantics mirror Kubernetes
+                  Pod.Spec.ReadinessGates: every listed condition type must be present on the related
+                  Server(s) with the required status.
+                items:
+                  description: |-
+                    ConditionRequirement defines a specific Server condition and the status value
+                    required to trigger the controller's action.
+                  properties:
+                    requiredStatus:
+                      description: RequiredStatus is status of the condition, one
+                        of True, False, Unknown.
+                      enum:
+                      - "True"
+                      - "False"
+                      - Unknown
+                      type: string
+                    type:
+                      description: |-
+                        Type of server condition
+
+                        Following kubebuilder validation is referred from https://pkg.go.dev/k8s.io/apimachinery/pkg/apis/meta/v1#Condition
+                      maxLength: 316
+                      minLength: 1
+                      type: string
+                  required:
+                  - requiredStatus
+                  - type
+                  type: object
+                type: array
               retryPolicy:
                 description: RetryPolicy defines the retry behavior for automatic
                   retries on transient failures.
@@ -4357,6 +4561,20 @@ spec:
                   many seconds after all of its owned FirmwareUpdates have reached the Completed state (it is
                   not propagated to the owned FirmwareUpdates themselves). See FirmwareUpdateTemplate for details.
                 properties:
+                  completionConditionType:
+                    description: |-
+                      CompletionConditionType, if set, is the condition Type patched (status True) onto the
+                      related Server(s) once this resource reaches its terminal success state. Downstream
+                      resources can reference this Type in their own ReadinessGates to build a manual
+                      sequence across resources.
+                      Immutable once set: it can be patched from empty to a value, but not changed or cleared
+                      afterwards.
+                    maxLength: 316
+                    pattern: ^([a-z0-9]([-a-z0-9]*[a-z0-9])?(\.[a-z0-9]([-a-z0-9]*[a-z0-9])?)*/)?(([A-Za-z0-9][-A-Za-z0-9_.]*)?[A-Za-z0-9])$
+                    type: string
+                    x-kubernetes-validations:
+                    - message: completionConditionType is immutable once set
+                      rule: oldSelf == '' || self == oldSelf
                   dellRepository:
                     description: DellRepository describes the network share hosting
                       the Dell update repository/catalog.
@@ -4429,6 +4647,38 @@ spec:
                       progress before the update is marked Failed. Defaults to 3600 (1 hour).
                     format: int32
                     type: integer
+                  readinessGates:
+                    description: |-
+                      ReadinessGates is a list of Server conditions that must be satisfied before the
+                      controller starts applying this resource. Semantics mirror Kubernetes
+                      Pod.Spec.ReadinessGates: every listed condition type must be present on the related
+                      Server(s) with the required status.
+                    items:
+                      description: |-
+                        ConditionRequirement defines a specific Server condition and the status value
+                        required to trigger the controller's action.
+                      properties:
+                        requiredStatus:
+                          description: RequiredStatus is status of the condition,
+                            one of True, False, Unknown.
+                          enum:
+                          - "True"
+                          - "False"
+                          - Unknown
+                          type: string
+                        type:
+                          description: |-
+                            Type of server condition
+
+                            Following kubebuilder validation is referred from https://pkg.go.dev/k8s.io/apimachinery/pkg/apis/meta/v1#Condition
+                          maxLength: 316
+                          minLength: 1
+                          type: string
+                      required:
+                      - requiredStatus
+                      - type
+                      type: object
+                    type: array
                   retryPolicy:
                     description: RetryPolicy defines the retry behavior for automatic
                       retries on transient failures.
@@ -4548,6 +4798,311 @@ spec:
     storage: true
     subresources:
       status: {}
+---
+apiVersion: apiextensions.k8s.io/v1
+kind: CustomResourceDefinition
+metadata:
+  annotations:
+    controller-gen.kubebuilder.io/version: v0.22.0
+  name: metadata.discovery.metal.ironcore.dev
+spec:
+  group: discovery.metal.ironcore.dev
+  names:
+    kind: Metadata
+    listKind: MetadataList
+    plural: metadata
+    singular: metadata
+  scope: Namespaced
+  versions:
+  - additionalPrinterColumns:
+    - jsonPath: .metadata.creationTimestamp
+      name: Age
+      type: date
+    name: v1alpha1
+    schema:
+      openAPIV3Schema:
+        description: |-
+          Metadata is a pure data object holding the hardware inventory discovered
+          during the discovery boot of a Server. By convention a Metadata object is
+          named exactly like the Server it describes.
+          The payload fields mirror what the metalprobe agent posts to the registry.
+        properties:
+          apiVersion:
+            description: |-
+              APIVersion defines the versioned schema of this representation of an object.
+              Servers should convert recognized schemas to the latest internal value, and
+              may reject unrecognized values.
+              More info: https://git.k8s.io/community/contributors/devel/sig-architecture/api-conventions.md#resources
+            type: string
+          cpu:
+            description: CPU holds the discovered CPU information.
+            items:
+              description: CPUInfo holds information about a single CPU.
+              properties:
+                capabilities:
+                  items:
+                    type: string
+                  type: array
+                id:
+                  format: int32
+                  type: integer
+                model:
+                  type: string
+                totalCores:
+                  format: int32
+                  type: integer
+                totalHardwareThreads:
+                  format: int32
+                  type: integer
+                vendor:
+                  type: string
+              type: object
+            type: array
+          kind:
+            description: |-
+              Kind is a string value representing the REST resource this object represents.
+              Servers may infer this from the endpoint the client submits requests to.
+              Cannot be updated.
+              In CamelCase.
+              More info: https://git.k8s.io/community/contributors/devel/sig-architecture/api-conventions.md#types-kinds
+            type: string
+          lldp:
+            description: LLDP holds the discovered LLDP interface information.
+            items:
+              description: LLDPInterface holds LLDP information of a single interface.
+              properties:
+                name:
+                  type: string
+                neighbors:
+                  items:
+                    description: LLDPNeighbor describes a single LLDP neighbor.
+                    properties:
+                      capabilities:
+                        items:
+                          type: string
+                        type: array
+                      chassisId:
+                        type: string
+                      mgmtIp:
+                        type: string
+                      portDescription:
+                        type: string
+                      portId:
+                        type: string
+                      systemDescription:
+                        type: string
+                      systemName:
+                        type: string
+                      vlanId:
+                        type: string
+                    type: object
+                  type: array
+              type: object
+            type: array
+          memory:
+            description: Memory holds the discovered memory devices.
+            items:
+              description: MemoryDevice describes a discovered memory device.
+              properties:
+                assetTag:
+                  type: string
+                bankLocator:
+                  type: string
+                configuredMemorySpeed:
+                  type: string
+                configuredVoltage:
+                  type: string
+                deviceLocator:
+                  type: string
+                deviceSet:
+                  type: string
+                maximumVoltage:
+                  type: string
+                memoryType:
+                  type: string
+                minimumVoltage:
+                  type: string
+                partNumber:
+                  type: string
+                serialNumber:
+                  type: string
+                size:
+                  description: SizeBytes is the memory device size in bytes.
+                  format: int64
+                  type: integer
+                speed:
+                  type: string
+                vendor:
+                  type: string
+              type: object
+            type: array
+          metadata:
+            type: object
+          networkInterfaces:
+            description: NetworkInterfaces holds the discovered network interfaces.
+            items:
+              description: NetworkInterface describes a discovered network interface.
+              properties:
+                carrierStatus:
+                  description: CarrierStatus is the operational carrier status of
+                    the interface.
+                  type: string
+                ipAddresses:
+                  description: IPAddresses is the list of IP addresses assigned to
+                    the interface.
+                  items:
+                    type: string
+                  type: array
+                macAddress:
+                  description: MACAddress is the MAC address of the network interface.
+                  type: string
+                name:
+                  description: Name is the name of the network interface.
+                  type: string
+              required:
+              - macAddress
+              - name
+              type: object
+            type: array
+          nics:
+            description: NICs holds the discovered NIC details.
+            items:
+              description: NIC describes a discovered network interface card.
+              properties:
+                firmwareVersion:
+                  type: string
+                linkModes:
+                  items:
+                    type: string
+                  type: array
+                mac:
+                  type: string
+                name:
+                  type: string
+                pciAddress:
+                  type: string
+                speed:
+                  type: string
+                supportedPorts:
+                  items:
+                    type: string
+                  type: array
+              type: object
+            type: array
+          pciDevices:
+            description: PCIDevices holds the discovered PCI devices.
+            items:
+              description: PCIDevice describes a discovered PCI device.
+              properties:
+                address:
+                  type: string
+                numaNodeID:
+                  format: int32
+                  type: integer
+                product:
+                  type: string
+                productID:
+                  type: string
+                vendor:
+                  type: string
+                vendorID:
+                  type: string
+              type: object
+            type: array
+          storage:
+            description: Storage holds the discovered block devices.
+            items:
+              description: BlockDevice describes a discovered block device.
+              properties:
+                hWSectorSize:
+                  format: int64
+                  type: integer
+                logicalBlockSize:
+                  format: int64
+                  type: integer
+                model:
+                  type: string
+                name:
+                  type: string
+                numaNodeID:
+                  format: int32
+                  type: integer
+                path:
+                  type: string
+                physicalBlockSize:
+                  format: int64
+                  type: integer
+                readOnly:
+                  type: boolean
+                removable:
+                  type: boolean
+                rotational:
+                  type: boolean
+                serial:
+                  type: string
+                sizeBytes:
+                  format: int64
+                  type: integer
+                vendor:
+                  type: string
+                wwid:
+                  type: string
+              type: object
+            type: array
+          systemInfo:
+            description: SystemInfo holds DMI/SMBIOS information about the system.
+            properties:
+              biosInformation:
+                description: BIOSInformation holds DMI BIOS information.
+                properties:
+                  date:
+                    type: string
+                  vendor:
+                    type: string
+                  version:
+                    type: string
+                type: object
+              boardInformation:
+                description: BoardInformation holds DMI baseboard information.
+                properties:
+                  assetTag:
+                    type: string
+                  manufacturer:
+                    type: string
+                  product:
+                    type: string
+                  serialNumber:
+                    type: string
+                  version:
+                    type: string
+                type: object
+              systemInformation:
+                description: SystemInformation holds DMI system information.
+                properties:
+                  family:
+                    type: string
+                  manufacturer:
+                    type: string
+                  productName:
+                    type: string
+                  serialNumber:
+                    type: string
+                  skuNumber:
+                    type: string
+                  uuid:
+                    type: string
+                  version:
+                    type: string
+                type: object
+            type: object
+          timestamp:
+            description: Timestamp is when the discovery data has been collected.
+            format: date-time
+            type: string
+        type: object
+    served: true
+    storage: true
+    subresources: {}
 ---
 apiVersion: apiextensions.k8s.io/v1
 kind: CustomResourceDefinition
@@ -5004,6 +5559,77 @@ rules:
 apiVersion: rbac.authorization.k8s.io/v1
 kind: ClusterRole
 metadata:
+  labels:
+    app.kubernetes.io/managed-by: kustomize
+    app.kubernetes.io/name: metal-maintenance-operator
+  name: metal-maintenance-operator-discovery-metadata-admin-role
+rules:
+- apiGroups:
+  - discovery.metal.ironcore.dev
+  resources:
+  - metadata
+  verbs:
+  - '*'
+- apiGroups:
+  - discovery.metal.ironcore.dev
+  resources:
+  - metadata/status
+  verbs:
+  - get
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  labels:
+    app.kubernetes.io/managed-by: kustomize
+    app.kubernetes.io/name: metal-maintenance-operator
+  name: metal-maintenance-operator-discovery-metadata-editor-role
+rules:
+- apiGroups:
+  - discovery.metal.ironcore.dev
+  resources:
+  - metadata
+  verbs:
+  - create
+  - delete
+  - get
+  - list
+  - patch
+  - update
+  - watch
+- apiGroups:
+  - discovery.metal.ironcore.dev
+  resources:
+  - metadata/status
+  verbs:
+  - get
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  labels:
+    app.kubernetes.io/managed-by: kustomize
+    app.kubernetes.io/name: metal-maintenance-operator
+  name: metal-maintenance-operator-discovery-metadata-viewer-role
+rules:
+- apiGroups:
+  - discovery.metal.ironcore.dev
+  resources:
+  - metadata
+  verbs:
+  - get
+  - list
+  - watch
+- apiGroups:
+  - discovery.metal.ironcore.dev
+  resources:
+  - metadata/status
+  verbs:
+  - get
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
   name: metal-maintenance-operator-manager-role
 rules:
 - apiGroups:
@@ -5017,17 +5643,11 @@ rules:
 - apiGroups:
   - ""
   resources:
-  - events
-  verbs:
-  - create
-  - patch
-- apiGroups:
-  - ""
-  resources:
   - secrets
   verbs:
   - create
   - delete
+  - deletecollection
   - get
   - list
   - patch
@@ -5089,6 +5709,18 @@ rules:
   - update
   - watch
 - apiGroups:
+  - discovery.metal.ironcore.dev
+  resources:
+  - metadata
+  verbs:
+  - create
+  - delete
+  - get
+  - list
+  - patch
+  - update
+  - watch
+- apiGroups:
   - maintenance.metal.ironcore.dev
   resources:
   - servermaintenances
@@ -5128,18 +5760,24 @@ rules:
 - apiGroups:
   - metal.ironcore.dev
   resources:
-  - bmcs/finalizers
+  - bmcsecrets
+  - serverbootconfigurations
   verbs:
+  - create
+  - delete
+  - get
+  - list
+  - patch
   - update
+  - watch
 - apiGroups:
   - metal.ironcore.dev
   resources:
-  - bmcsecrets
-  - serverbootconfigurations
   - serverclaims
   verbs:
   - create
   - delete
+  - deletecollection
   - get
   - list
   - patch
@@ -5412,25 +6050,6 @@ spec:
     app.kubernetes.io/name: metal-maintenance-operator
     control-plane: controller-manager
 ---
-apiVersion: v1
-kind: Service
-metadata:
-  labels:
-    app.kubernetes.io/managed-by: kustomize
-    app.kubernetes.io/name: metal-maintenance-operator
-    control-plane: controller-manager
-  name: metal-maintenance-operator-controller-manager-telemetry-events
-  namespace: metal-maintenance-operator-system
-spec:
-  ports:
-  - name: events
-    port: 9092
-    protocol: TCP
-    targetPort: events
-  selector:
-    app.kubernetes.io/name: metal-maintenance-operator
-    control-plane: controller-manager
----
 apiVersion: apps/v1
 kind: Deployment
 metadata:
@@ -5482,10 +6101,6 @@ spec:
           initialDelaySeconds: 15
           periodSeconds: 20
         name: manager
-        ports:
-        - containerPort: 9092
-          name: events
-          protocol: TCP
         readinessProbe:
           httpGet:
             path: /readyz

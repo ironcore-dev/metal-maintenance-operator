@@ -1,10 +1,30 @@
-// SPDX-FileCopyrightText: SAP SE or an SAP affiliate company and IronCore contributors
+// SPDX-FileCopyrightText: Contributors to the IronCore project
 // SPDX-License-Identifier: Apache-2.0
 
 // Package constants contains shared constants used across the maintenance-operator controllers.
 package constants
 
 const SanitizedLabel = "maintenance.metal.ironcore.dev/sanitized"
+
+// VariableSourceLabel must be set to VariableSourceLabelValue on a Secret or ConfigMap before a
+// BMCSettings variable may read it through secretKeyRef or configMapKeyRef.
+const (
+	VariableSourceLabel      = "metal.ironcore.dev/bmcsettings-variable-source"
+	VariableSourceLabelValue = "true"
+)
+
+// Discovery-related keys.
+const (
+	// ConditionDiscovered is the Server status condition type set to True once
+	// the discovery data of a Server has been received.
+	ConditionDiscovered = "Discovered"
+	// UndiscoveredTaintKey is the taint key (effect NoBind) marking a Server
+	// as not yet discovered, blocking regular claims from binding to it.
+	UndiscoveredTaintKey = "metal.ironcore.dev/Undiscovered"
+	// DiscoveryForUIDLabel labels discovery ServerClaims and their ignition
+	// secrets with the UID of the Server they discover.
+	DiscoveryForUIDLabel = "discovery.metal.ironcore.dev/server-uid"
+)
 
 // Index field keys for controller-runtime field indexers.
 const (
@@ -78,6 +98,11 @@ const (
 	ConditionRetryOfFailedResourceIssued = "RetryOfFailedResourceIssued"
 	ConditionProgressDeadlineExceeded    = "ProgressDeadlineExceeded"
 
+	// ConditionUpgradeTaskNotFound is True while the BMC cannot find the upgrade task recorded in
+	// status.upgradeTask (or none was recorded). It is only added once that happens, and set back to
+	// False when the task is found again or the upgrade is verified without it.
+	ConditionUpgradeTaskNotFound = "UpgradeTaskNotFound"
+
 	// ConditionRetryResetIssued tracks a BMC reset issued specifically to clear a hung/stuck BMC
 	// before retrying a Failed resource. It is intentionally distinct from ConditionResetIssued
 	// (used for the BMC-stabilization reset performed as part of the normal apply flow) so a stale
@@ -107,6 +132,9 @@ const (
 	ReasonUpgradeTaskFailed           = "UpgradeTaskFailed"
 	ReasonUpgradeIssueFailed          = "UpgradeIssueFailed"
 	ReasonUpgradeTaskCompleted        = "UpgradeTaskCompleted"
+	ReasonUpgradeTaskNotFound         = "UpgradeTaskNotFound"
+	ReasonUpgradeTaskFound            = "UpgradeTaskFound"
+	ReasonUpgradeTaskNotRequired      = "UpgradeTaskNotRequired"
 	ReasonVersionUpdateVerified       = "VersionUpdateVerified"
 	ReasonVersionVerificationFailed   = "VersionVerificationFailed"
 	ReasonVersionUpgradePending       = "VersionUpgradePending"

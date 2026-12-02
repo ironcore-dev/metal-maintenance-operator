@@ -1,4 +1,4 @@
-// SPDX-FileCopyrightText: SAP SE or an SAP affiliate company and IronCore contributors
+// SPDX-FileCopyrightText: Contributors to the IronCore project
 // SPDX-License-Identifier: Apache-2.0
 
 // Package api contains shared types used across the maintenance-operator API groups.
@@ -18,6 +18,9 @@ type SettingsTemplate struct {
 	Version string `json:"version,omitempty"`
 
 	// SettingsFlow contains the settings sequence to apply in the given order.
+	// +kubebuilder:validation:MaxItems=64
+	// +kubebuilder:validation:XValidation:rule="self.all(a, self.filter(b, b.name == a.name).size() == 1)",message="settingsFlow item names must be unique"
+	// +kubebuilder:validation:XValidation:rule="self.all(a, self.filter(b, b.priority == a.priority).size() == 1)",message="settingsFlow item priorities must be unique"
 	// +optional
 	SettingsFlow []SettingsFlowItem `json:"settingsFlow,omitempty"`
 
@@ -59,10 +62,11 @@ type VersionTemplate struct {
 }
 
 // ReadinessGating defines the readiness-gate and completion-condition fields shared by the
-// BIOS/BMC settings and version templates. It is embedded (inline) in each template so both
-// the single-object resource (e.g. BIOSSettingsSpec) and the corresponding Set resource's
-// template (e.g. BIOSSettingsSetSpec.BIOSSettingsTemplate) expose it identically, and Set
-// controllers propagate it to owned objects for free by copying the whole template.
+// BIOS/BMC settings, version, and firmware update templates. It is embedded (inline) in each
+// template so both the single-object resource (e.g. BIOSSettingsSpec, FirmwareUpdateSpec) and
+// the corresponding Set resource's template (e.g. BIOSSettingsSetSpec.BIOSSettingsTemplate)
+// expose it identically, and Set controllers propagate it to owned objects for free by
+// copying the whole template.
 type ReadinessGating struct {
 	// ReadinessGates is a list of Server conditions that must be satisfied before the
 	// controller starts applying this resource. Semantics mirror Kubernetes
@@ -102,6 +106,7 @@ type RetryPolicy struct {
 	MaxAttempts *int32 `json:"maxAttempts,omitempty"`
 }
 
+// SettingsFlowItem defines one priority step in a settings application sequence.
 type SettingsFlowItem struct {
 	// Name is the name of the flow item.
 	// +required
@@ -195,10 +200,14 @@ type VariableSourceValueFrom struct {
 	ObjectFieldRef *ObjectFieldRefSelector `json:"objectFieldRef,omitempty"`
 
 	// ConfigMapKeyRef points to a namespaced ConfigMap key.
+	// The ConfigMap must carry the label metal.ironcore.dev/bmcsettings-variable-source=true,
+	// otherwise the reference is rejected.
 	// +optional
 	ConfigMapKeyRef *NamespacedKeySelector `json:"configMapKeyRef,omitempty"`
 
 	// SecretKeyRef points to a namespaced Secret key.
+	// The Secret must carry the label metal.ironcore.dev/bmcsettings-variable-source=true,
+	// otherwise the reference is rejected.
 	// +optional
 	SecretKeyRef *NamespacedKeySelector `json:"secretKeyRef,omitempty"`
 }

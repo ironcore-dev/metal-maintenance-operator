@@ -1,4 +1,4 @@
-// SPDX-FileCopyrightText: SAP SE or an SAP affiliate company and IronCore contributors
+// SPDX-FileCopyrightText: Contributors to the IronCore project
 // SPDX-License-Identifier: Apache-2.0
 
 package vendorconsole
@@ -88,11 +88,6 @@ func (r *ConsoleReconciler) reconcileExists(ctx context.Context, console *vendor
 		return ctrl.Result{}, err
 	}
 	logger.Info("Successfully created console client", "manufacturer", console.Spec.Manufacturer)
-
-	if !consoleClient.HasConsole() {
-		logger.Info("Skipping import scheduling: vendor has no central management console", "manufacturer", console.Spec.Manufacturer)
-		return ctrl.Result{}, nil
-	}
 
 	if err := r.updateSecretToken(ctx, secret, consoleClient); err != nil {
 		logger.Error(err, "unable to update console credential secret with token")

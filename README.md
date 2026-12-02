@@ -71,6 +71,17 @@ make uninstall
 make undeploy
 ```
 
+## Upgrade Notes
+
+### BMCSettings variable sources must be labelled
+
+A `secretKeyRef` or `configMapKeyRef` in `spec.variables` of a `BMCSettings` (or `spec.bmcSettingsTemplate.variables`
+of a `BMCSettingsSet`) is only resolved if the
+referenced `Secret` or `ConfigMap` carries the label `metal.ironcore.dev/bmcsettings-variable-source: "true"`. Label
+existing objects before upgrading, or the affected `BMCSettings` stop progressing. The optional
+`--secret-cache-namespaces` and `--configmap-cache-namespaces` flags additionally limit which namespaces the operator
+can read. See [Variable Sources](docs/concepts/bmcsettings.md#variable-sources).
+
 ## Project Distribution
 
 Following the options to release and provide this solution to the users.
@@ -124,9 +135,10 @@ More information can be found via the [Kubebuilder Documentation](https://book.k
 
 ## kube-state-metrics integration
 
-When `kubeStateMetrics.enabled: true`, the chart ships a `CustomResourceStateMetrics` ConfigMap that makes kube-state-metrics expose the operator's Custom Resources as `kube_ironcore_info` metrics (which the dashboards below join against).
-
-**Note:** upstream kube-state-metrics has no label-based ConfigMap discovery, so this ConfigMap is inert until a sidecar/initContainer (e.g. the open-source [`kiwigrid/k8s-sidecar`](https://github.com/kiwigrid/k8s-sidecar)) feeds it into KSM. See [`docs/concepts/kube-state-metrics.md`](docs/concepts/kube-state-metrics.md) for the wiring, consumers, and limitations.
+The kube-state-metrics CustomResourceState configuration for ironcore.dev CRDs has moved to
+`metal-telemetry-operator`. Enable it there via `kubeStateMetrics.enabled: true` or
+`kubeStateMetrics.sidecarDiscovery.enabled: true`. The dashboards in this operator require
+`kube_ironcore_info` metrics, which kube-state-metrics exposes when that configuration is active.
 
 ## Developing Dashboards
 
@@ -327,7 +339,7 @@ Each environment that uses different label conventions needs its own build. Leav
 
 ## Licensing
 
-Copyright 2025 SAP SE or an SAP affiliate company and IronCore contributors. Please see our [LICENSE](LICENSE) for
+Copyright 2025 Contributors to the IronCore project. Please see our [LICENSE](LICENSE) for
 copyright and license information. Detailed information including third-party components and their licensing/copyright
 information is available [via the REUSE tool](https://api.reuse.software/info/github.com/ironcore-dev/metal-maintenance-operator).
 

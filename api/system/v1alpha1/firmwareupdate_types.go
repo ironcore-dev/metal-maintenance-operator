@@ -1,4 +1,4 @@
-// SPDX-FileCopyrightText: 2026 SAP SE or an SAP affiliate company and IronCore contributors
+// SPDX-FileCopyrightText: 2026 Contributors to the IronCore project
 // SPDX-License-Identifier: Apache-2.0
 
 package v1alpha1
@@ -41,6 +41,9 @@ type FirmwareUpdateTemplate struct {
 	// RetryPolicy defines the retry behavior for automatic retries on transient failures.
 	// +optional
 	RetryPolicy *api.RetryPolicy `json:"retryPolicy,omitempty"`
+
+	// ReadinessGating defines the readiness gates and completion condition propagated to the Server.
+	api.ReadinessGating `json:",inline"`
 
 	// ProgressDeadlineSeconds is the maximum time in seconds to wait without observable forward
 	// progress before the update is marked Failed. Defaults to 3600 (1 hour).

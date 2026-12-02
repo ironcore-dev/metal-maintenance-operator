@@ -22,6 +22,7 @@ path = [
     "REUSE.toml",
     "hack/**",
     "internal/hwmgr/mock/**",
+    "test/data/**",
     "sanitizer/go.mod",
     "sanitizer/go.sum",
     "sanitizer/Makefile",
@@ -29,12 +30,13 @@ path = [
     "sanitizer/hack/kernel/go.mod",
     "sanitizer/hack/kernel/go.sum",
     "internal/ignition/sanitization-ignition.yaml.gotmpl",
+    "internal/ignition/discovery-ignition.yaml.gotmpl",
     "dashboards/go.mod",
     "dashboards/go.sum",
     "dashboards/built/*.json"
 ]
 precedence = "aggregate"
-SPDX-FileCopyrightText = "SAP SE or an SAP affiliate company and IronCore contributors"
+SPDX-FileCopyrightText = "Contributors to the IronCore project"
 SPDX-License-Identifier = "Apache-2.0"
 
 [[annotations]]
@@ -45,5 +47,5 @@ path = [
     "CLAUDE.md"
 ]
 precedence = "aggregate"
-SPDX-FileCopyrightText = "SAP SE or an SAP affiliate company and IronCore contributors"
+SPDX-FileCopyrightText = "Contributors to the IronCore project"
 SPDX-License-Identifier = "Apache-2.0"

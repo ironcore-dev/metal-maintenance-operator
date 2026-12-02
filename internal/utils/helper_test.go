@@ -1,4 +1,4 @@
-// SPDX-FileCopyrightText: SAP SE or an SAP affiliate company and IronCore contributors
+// SPDX-FileCopyrightText: Contributors to the IronCore project
 // SPDX-License-Identifier: Apache-2.0
 
 package utils_test
@@ -6,17 +6,31 @@ package utils_test
 import (
 	"context"
 	"errors"
+	"fmt"
+	"net/http"
 	"testing"
 	"time"
 
+	. "github.com/onsi/ginkgo/v2"
+	. "github.com/onsi/gomega"
+
 	"github.com/ironcore-dev/controller-utils/conditionutils"
+	"github.com/ironcore-dev/metal-maintenance-operator/api"
 	"github.com/ironcore-dev/metal-maintenance-operator/internal/constants"
 	"github.com/ironcore-dev/metal-maintenance-operator/internal/utils"
 	metalv1alpha1 "github.com/ironcore-dev/metal-operator/api/v1alpha1"
 	"github.com/ironcore-dev/metal-operator/bmc"
 	"github.com/stmcginnis/gofish/schemas"
+	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"sigs.k8s.io/controller-runtime/pkg/client"
+	"sigs.k8s.io/controller-runtime/pkg/client/fake"
 )
+
+func TestUtils(t *testing.T) {
+	RegisterFailHandler(Fail)
+	RunSpecs(t, "Utils Suite")
+}
 
 // fakePowerCycleBMC is a minimal bmc.BMC implementation used to unit-test
 // HandleServerPowerCycle's state machine without a real Redfish server.
@@ -590,3 +604,227 @@ func TestHandleBMCReset_PropagatesResetPendingError(t *testing.T) {
 		t.Fatalf("expected error to wrap %v, got %v", wantErr, err)
 	}
 }
+
+var _ = Describe("SortedSettingsFlowGroups", func() {
+	It("returns items sorted by ascending priority", func() {
+		flow := []api.SettingsFlowItem{
+			{Name: "c", Priority: 3},
+			{Name: "a", Priority: 1},
+			{Name: "b", Priority: 2},
+		}
+		sorted := utils.SortedSettingsFlowGroups(flow)
+		Expect(sorted).To(HaveLen(3))
+		Expect(sorted[0].Name).To(Equal("a"))
+		Expect(sorted[1].Name).To(Equal("b"))
+		Expect(sorted[2].Name).To(Equal("c"))
+	})
+
+	It("preserves relative order for equal priorities (stable sort)", func() {
+		flow := []api.SettingsFlowItem{
+			{Name: "x", Priority: 1},
+			{Name: "y", Priority: 1},
+		}
+		sorted := utils.SortedSettingsFlowGroups(flow)
+		Expect(sorted[0].Name).To(Equal("x"))
+		Expect(sorted[1].Name).To(Equal("y"))
+	})
+
+	It("does not modify the original slice", func() {
+		flow := []api.SettingsFlowItem{
+			{Name: "b", Priority: 2},
+			{Name: "a", Priority: 1},
+		}
+		_ = utils.SortedSettingsFlowGroups(flow)
+		Expect(flow[0].Name).To(Equal("b"))
+	})
+})
+
+var _ = Describe("ResolveVariables label requirement", func() {
+	const key = "value"
+	const ns = "ns"
+	labelled := map[string]string{constants.VariableSourceLabel: constants.VariableSourceLabelValue}
+
+	secretVar := func(name string) []api.Variable {
+		return []api.Variable{{Key: "V", ValueFrom: &api.VariableSourceValueFrom{
+			SecretKeyRef: &api.NamespacedKeySelector{Namespace: ns, Name: name, Key: key},
+		}}}
+	}
+	configMapVar := func(name string) []api.Variable {
+		return []api.Variable{{Key: "V", ValueFrom: &api.VariableSourceValueFrom{
+			ConfigMapKeyRef: &api.NamespacedKeySelector{Namespace: ns, Name: name, Key: key},
+		}}}
+	}
+	resolve := func(vars []api.Variable, objs ...client.Object) (map[string]string, error) {
+		c := fake.NewClientBuilder().WithObjects(objs...).Build()
+		return utils.ResolveVariables(context.Background(), c, &corev1.ConfigMap{}, vars)
+	}
+
+	It("reads a labelled Secret and ConfigMap", func() {
+		secret := &corev1.Secret{
+			ObjectMeta: metav1.ObjectMeta{Namespace: ns, Name: "s", Labels: labelled},
+			Data:       map[string][]byte{key: []byte("from-secret")},
+		}
+		cm := &corev1.ConfigMap{
+			ObjectMeta: metav1.ObjectMeta{Namespace: ns, Name: "c", Labels: labelled},
+			Data:       map[string]string{key: "from-configmap"},
+		}
+
+		got, err := resolve(secretVar("s"), secret, cm)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(got).To(HaveKeyWithValue("V", "from-secret"))
+
+		got, err = resolve(configMapVar("c"), secret, cm)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(got).To(HaveKeyWithValue("V", "from-configmap"))
+	})
+
+	It("refuses a Secret or ConfigMap without the label", func() {
+		secret := &corev1.Secret{
+			ObjectMeta: metav1.ObjectMeta{Namespace: ns, Name: "s"},
+			Data:       map[string][]byte{key: []byte("top-secret")},
+		}
+		cm := &corev1.ConfigMap{
+			ObjectMeta: metav1.ObjectMeta{Namespace: ns, Name: "c", Labels: map[string]string{constants.VariableSourceLabel: "false"}},
+			Data:       map[string]string{key: "hidden"},
+		}
+
+		_, err := resolve(secretVar("s"), secret, cm)
+		Expect(err).To(MatchError(ContainSubstring("not found or not labelled")))
+		Expect(err.Error()).NotTo(ContainSubstring("top-secret"))
+
+		_, err = resolve(configMapVar("c"), secret, cm)
+		Expect(err).To(MatchError(ContainSubstring("not found or not labelled")))
+	})
+
+	It("reports a missing object the same way as an unlabelled one", func() {
+		unlabelled := &corev1.Secret{ObjectMeta: metav1.ObjectMeta{Namespace: ns, Name: "exists"}}
+
+		_, errMissing := resolve(secretVar("missing"), unlabelled)
+		_, errUnlabelled := resolve(secretVar("exists"), unlabelled)
+		Expect(errMissing).To(HaveOccurred())
+		Expect(errUnlabelled).To(HaveOccurred())
+		Expect(errMissing.Error()).To(ContainSubstring("not found or not labelled"))
+		Expect(errUnlabelled.Error()).To(ContainSubstring("not found or not labelled"))
+	})
+})
+
+var _ = Describe("InvalidBMCSettingsSummary", func() {
+	const secretValue = "s3cr3t-from-a-secret"
+
+	It("lists settings by name and reason without the rejected value", func() {
+		err := errors.Join(
+			&bmc.InvalidBMCSettingsError{SettingName: "B.Attr", SettingValue: secretValue, Message: "attributes value is unknown"},
+			&bmc.InvalidBMCSettingsError{SettingName: "A.Attr", SettingValue: secretValue, Message: "attribute not found or is immutable/hidden"},
+		)
+
+		summary, ok := utils.InvalidBMCSettingsSummary(fmt.Errorf("check failed: %w", err))
+		Expect(ok).To(BeTrue())
+		Expect(summary).To(Equal("A.Attr: attribute not found or is immutable/hidden; B.Attr: attributes value is unknown"))
+		Expect(summary).NotTo(ContainSubstring(secretValue))
+	})
+
+	It("reports false for errors that hold no invalid-setting error", func() {
+		summary, ok := utils.InvalidBMCSettingsSummary(errors.New("connection refused"))
+		Expect(ok).To(BeFalse())
+		Expect(summary).To(BeEmpty())
+	})
+})
+
+var _ = Describe("BMCTaskFetchFailedError", func() {
+	It("reports not found when no task URI was recorded", func() {
+		err := utils.BMCTaskFetchFailedError{Err: errors.New("invalid task URI")}
+		Expect(err.NotFound()).To(BeTrue())
+		Expect(err.NotFoundMessage()).To(ContainSubstring("No upgrade task is recorded"))
+	})
+
+	It("reports not found when the BMC answers 404", func() {
+		err := utils.BMCTaskFetchFailedError{
+			TaskURI: "/redfish/v1/TaskService/Tasks/1",
+			Err:     fmt.Errorf("get task: %w", &schemas.Error{HTTPReturnedStatusCode: http.StatusNotFound}),
+		}
+		Expect(err.NotFound()).To(BeTrue())
+		Expect(err.NotFoundMessage()).To(ContainSubstring("/redfish/v1/TaskService/Tasks/1"))
+	})
+
+	It("does not report not found for other failures", func() {
+		for _, cause := range []error{
+			errors.New("connection refused"),
+			&schemas.Error{HTTPReturnedStatusCode: http.StatusInternalServerError},
+		} {
+			err := utils.BMCTaskFetchFailedError{TaskURI: "/redfish/v1/TaskService/Tasks/1", Err: cause}
+			Expect(err.NotFound()).To(BeFalse(), cause.Error())
+		}
+	})
+})
+
+var _ = Describe("SetUpgradeTaskNotFound", func() {
+	var (
+		acc   *conditionutils.Accessor
+		conds []metav1.Condition
+	)
+
+	BeforeEach(func() {
+		acc = conditionutils.NewAccessor(conditionutils.AccessorOptions{})
+		conds = nil
+	})
+
+	find := func() *metav1.Condition {
+		for i := range conds {
+			if conds[i].Type == constants.ConditionUpgradeTaskNotFound {
+				return &conds[i]
+			}
+		}
+		return nil
+	}
+
+	It("adds the condition as True when the task is not found", func() {
+		changed, err := utils.SetUpgradeTaskNotFound(acc, &conds, true, constants.ReasonUpgradeTaskNotFound, "missing")
+		Expect(err).NotTo(HaveOccurred())
+		Expect(changed).To(BeTrue())
+		Expect(find()).To(SatisfyAll(
+			HaveField("Status", metav1.ConditionTrue),
+			HaveField("Reason", constants.ReasonUpgradeTaskNotFound),
+			HaveField("Message", "missing"),
+		))
+	})
+
+	It("does not change anything when the same state is set again", func() {
+		_, err := utils.SetUpgradeTaskNotFound(acc, &conds, true, constants.ReasonUpgradeTaskNotFound, "missing")
+		Expect(err).NotTo(HaveOccurred())
+
+		changed, err := utils.SetUpgradeTaskNotFound(acc, &conds, true, constants.ReasonUpgradeTaskNotFound, "missing")
+		Expect(err).NotTo(HaveOccurred())
+		Expect(changed).To(BeFalse())
+	})
+
+	It("sets an existing condition to False when the task is found", func() {
+		_, err := utils.SetUpgradeTaskNotFound(acc, &conds, true, constants.ReasonUpgradeTaskNotFound, "missing")
+		Expect(err).NotTo(HaveOccurred())
+
+		changed, err := utils.SetUpgradeTaskNotFound(acc, &conds, false, constants.ReasonUpgradeTaskFound, "found")
+		Expect(err).NotTo(HaveOccurred())
+		Expect(changed).To(BeTrue())
+		Expect(find()).To(SatisfyAll(
+			HaveField("Status", metav1.ConditionFalse),
+			HaveField("Reason", constants.ReasonUpgradeTaskFound),
+		))
+	})
+
+	It("never adds the condition on a healthy upgrade", func() {
+		changed, err := utils.SetUpgradeTaskNotFound(acc, &conds, false, constants.ReasonUpgradeTaskFound, "found")
+		Expect(err).NotTo(HaveOccurred())
+		Expect(changed).To(BeFalse())
+		Expect(conds).To(BeEmpty())
+	})
+
+	It("leaves a condition that is already False untouched", func() {
+		_, err := utils.SetUpgradeTaskNotFound(acc, &conds, true, constants.ReasonUpgradeTaskNotFound, "missing")
+		Expect(err).NotTo(HaveOccurred())
+		_, err = utils.SetUpgradeTaskNotFound(acc, &conds, false, constants.ReasonUpgradeTaskFound, "found")
+		Expect(err).NotTo(HaveOccurred())
+
+		changed, err := utils.SetUpgradeTaskNotFound(acc, &conds, false, constants.ReasonUpgradeTaskNotRequired, "not needed")
+		Expect(err).NotTo(HaveOccurred())
+		Expect(changed).To(BeFalse())
+	})
+})

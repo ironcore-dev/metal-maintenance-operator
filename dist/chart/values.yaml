@@ -43,9 +43,8 @@ manager:
 
   ## Additional environment variables for the manager container.
   ##
-  ## POD_NAMESPACE is always injected so the telemetry pipeline and
-  ## leader-election can locate their ConfigMap in-cluster without
-  ## requiring explicit flag overrides.
+  ## POD_NAMESPACE is always injected so leader-election can locate its
+  ## ConfigMap in-cluster without requiring explicit flag overrides.
   ##
   env:
     - name: POD_NAMESPACE
@@ -190,6 +189,13 @@ metrics:
   # Note: Metrics authn/authz needs ClusterRole access.
   secure: false
 
+## Network policies restricting ingress to the controller manager.
+## Disabled by default matching config/default, where the network-policy
+## kustomize component is commented out.
+##
+networkPolicy:
+  enabled: false
+
 ## Cert-manager integration for TLS certificates.
 ## Required for webhook certificates and metrics endpoint certificates.
 ##
@@ -218,109 +224,11 @@ prometheus:
   ##
   # annotations: {}
 
-## Prometheus recording and alerting rules for cross-vendor Redfish metric normalization.
-## When enabled, deploys PrometheusRule CRs from dist/chart/rules/*.rules into the
-## operator namespace. The prometheus label must match the ruleSelector on the target
-## Prometheus instance.
-##
-prometheusRules:
-  enabled: false
-
-  ## Deploy canonical recording rules (redfish-canonical.rules).
-  recording:
-    enabled: true
-
-  ## Deploy unmapped MetricId alert (redfish-canonical-alerts.rules).
-  alerts:
-    enabled: true
-
-  ## Labels applied to all generated PrometheusRule CRs.
-  ## The prometheus label must match the ruleSelector on the target Prometheus instance.
-  # labels:
-  #   prometheus: my-prometheus-instance
-
-  ## Additional labels to apply to all PrometheusRule CRs.
-  # extraLabels: {}
-
 ## Network policies for controlling traffic flow.
 ## Enable to restrict ingress to the controller manager.
 ##
 networkPolicy:
   enabled: false
-
-## Telemetry pipeline configuration.
-##
-## The pipeline itself is gated by the operator binary's --enable-telemetry
-## flag; this section controls the chart's view of associated resources.
-##
-telemetry:
-  events:
-    # Install a Service exposing the operator's :9092 event receiver so
-    # BMCs can POST events to a stable DNS name. Leave true even when
-    # --enable-telemetry is off: the Service is a no-op until the
-    # listener binds, and removing it later would force a Service-name
-    # change in --telemetry-receiver-url. Operators who never run the
-    # telemetry pipeline can set this to false to save the resource.
-    serviceEnabled: true
-    # Port the Service exposes; should match the targetPort baked into
-    # manager.ports[*].containerPort.
-    port: 9092
-    # Expose the event receiver via the same Ingress as the operator.
-    # When enabled, a /serverevents path is added to the Ingress so
-    # BMCs outside the cluster can POST Redfish events (alerts and
-    # MetricReports) through the ingress controller.
-    # Requires ingress.enabled: true.
-    # Gardener automatically creates a NetworkPolicy allowing the
-    # ingress controller to reach port 9092 once this path is present.
-    ingress:
-      enabled: false
-
-  ## Telemetry collector ConfigMap configuration.
-  ## Creates the ConfigMap the operator reads to configure Redfish event
-  ## subscriptions and pipeline health checks (--telemetry-config-name /
-  ## --telemetry-config-namespace flags).
-  ##
-  config:
-    ## Set to true to create the telemetry-collector-config ConfigMap.
-    ##
-    enabled: false
-    ## Name of the ConfigMap; must match --telemetry-config-name (default: telemetry-collector-config).
-    ##
-    configMapName: "telemetry-collector-config"
-    ## Namespace where the ConfigMap is deployed; must match --telemetry-config-namespace.
-    ## Defaults to the Helm release namespace when empty.
-    ##
-    namespace: ""
-    ## How often the operator re-verifies Redfish subscriptions. Bounds: 5s – 24h.
-    ##
-    subscriptionReconcileInterval: "10m"
-    ## Per-Redfish-operation deadline for subscription management. Bounds: 1s – 10m.
-    ##
-    perBMCTimeout: "30s"
-    ## End-to-end health check interval; leave empty to disable. Bounds: 1m – 7d.
-    ##
-    testEventInterval: ""
-    ## Timeout for the health check round-trip. Bounds: 5s – 5m.
-    ##
-    testEventTimeout: ""
-    ## Vendor/model rows that opt into event-based subscription.
-    ## See config/telemetry/configmap.yaml for full field documentation.
-    ##
-    eventBasedHardware: []
-    ## Example:
-    # eventBasedHardware:
-    #   - vendor: "Dell Inc."
-    #     models: ["PowerEdge R760", "PowerEdge R660"]
-    #     testMessageId: "FAN0001"
-    #     testSeverity: "Informational"
-    #   - vendor: "HPE"
-    #     models: ["*"]
-    #     testMessageId: "iLOEvents.1.0.TestAlert"
-    #     testSeverity: "OK"
-    #     testOriginOfCondition: "/redfish/v1/Managers/1"
-    #   - vendor: "Lenovo"
-    #     models: ["*"]
-    #     testMessageId: "EventRegistry.1.0.0.FQXSPCA0012I"
 
 ## Additional Secret resources to render in the release namespace.
 ## Useful for operator-pattern credentials (e.g. Gardener token-requestor secrets).
@@ -349,10 +257,8 @@ sanitization:
   reportBaseURL: "http://metal-maintenance-operator.${RELEASE_NAMESPACE}.svc.cluster.local:8082"
 
 ## Ingress and Service for this operator's external-facing endpoints.
-## A single Ingress on the configured domain hosts two backends:
+## A single Ingress on the configured domain hosts:
 ##   /             → port 8082 (sanitization report callback for sanitizer pods)
-##   /serverevents → port 9092 (Redfish push receiver for BMC alerts and MetricReports,
-##                              when telemetry.events.ingress.enabled is also true)
 ## Set enabled: true and provide domain to deploy the Ingress.
 ##
 ingress:
@@ -379,58 +285,6 @@ ingress:
 ## Spec writers create ServerReadinessCheck objects in these namespaces.
 ## Example: ["metal-servers"]
 serverReadinessNamespaces: []
-
-## kube-state-metrics CustomResourceState integration.
-## When enabled, deploys a ConfigMap holding a CustomResourceStateMetrics spec
-## (in templates/extras/kube-state-metrics-crs.yaml) for the ironcore.dev
-## CRs, producing kube_ironcore_info metrics.
-##
-## IMPORTANT: this ConfigMap does nothing on its own. Upstream kube-state-metrics
-## has NO label-based ConfigMap discovery — it reads a single CRS file via
-## --custom-resource-state-config-file, once, at startup. A sidecar/initContainer
-## must copy the label-matched ConfigMap(s) into that file. Open-source options:
-## kiwigrid/k8s-sidecar (single ConfigMap) or the Greenhouse kube-monitoring
-## plugin. The private cobaltcore-dev/ksm-crs-sidecar additionally merges/validates
-## multiple ConfigMaps. See docs/concepts/kube-state-metrics.md for the wiring.
-## Set enabled: true when running without Greenhouse.
-##
-kubeStateMetrics:
-  enabled: false
-
-  ## Labels applied to the ConfigMap. The consuming KSM sidecar/initContainer is
-  ## configured to discover ConfigMaps carrying the label below (see the concept
-  ## doc); keep it unless you mount the config another way.
-  labels:
-    dev.custom.kube-state-metrics: "true"
-
-  ## Extra CustomResourceState resource entries appended to the built-in
-  ## ironcore.dev set. Use this to scrape additional
-  ## third-party CRD groups without editing the template — each entry is a
-  ## standard kube-state-metrics CustomResourceState resource. Mirrors the
-  ## `additionalResources` key in Greenhouse's kube-state-metrics-shoots.yaml.
-  extraResources: []
-
-  ## Sidecar-discovery mode: creates a labeled ConfigMap with CustomResourceState
-  ## specs for the ksm-crs-sidecar (cobaltcore-dev/ksm-crs-sidecar) or compatible
-  ## k8s-sidecar to discover and merge into a pre-existing KSM instance's config.
-  ##
-  ## Independent of `enabled` above — use this when Greenhouse (or another
-  ## platform) already runs KSM and discovers operator ConfigMaps by label.
-  ## The label/labelValue must match the sidecar's LABEL / LABEL_VALUE env vars.
-  ##
-  ## `groups` lists the API groups for which generic kube_ironcore_info entries
-  ## are emitted. Defaults to the 5 MMO-owned sub-groups; remove any group you
-  ## do not want scraped.
-  sidecarDiscovery:
-    enabled: false
-    labels:
-      dev.custom.kube-state-metrics: "true"
-    groups:
-      - system.metal.ironcore.dev
-      - baseboard.metal.ironcore.dev
-      - maintenance.metal.ironcore.dev
-      - readiness.metal.ironcore.dev
-      - vendorconsole.metal.ironcore.dev
 
 ## Additional Kubernetes objects to deploy alongside the operator.
 ## Accepts any valid Kubernetes manifest as a list entry.

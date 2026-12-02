@@ -1,24 +1,26 @@
-// SPDX-FileCopyrightText: SAP SE or an SAP affiliate company and IronCore contributors
+// SPDX-FileCopyrightText: Contributors to the IronCore project
 // SPDX-License-Identifier: Apache-2.0
 
 package main
 
 import (
+	"bytes"
 	"context"
 	"crypto/tls"
 	"flag"
+	"fmt"
+	"net"
 	"os"
+	"slices"
 	"strings"
 	"time"
 
 	"github.com/ironcore-dev/metal-maintenance-operator/internal/cli"
 	"github.com/ironcore-dev/metal-maintenance-operator/internal/configloader"
 	"github.com/ironcore-dev/metal-maintenance-operator/internal/controller/config"
-	"github.com/ironcore-dev/metal-maintenance-operator/internal/discovery"
 	"github.com/ironcore-dev/metal-maintenance-operator/internal/ignition"
+	"github.com/ironcore-dev/metal-maintenance-operator/internal/registry"
 	"github.com/ironcore-dev/metal-maintenance-operator/internal/server"
-	telemetryruntime "github.com/ironcore-dev/metal-maintenance-operator/internal/telemetry/runtime"
-	promsink "github.com/ironcore-dev/metal-maintenance-operator/internal/telemetry/sink/prometheus"
 	metalv1alpha1bmc "github.com/ironcore-dev/metal-operator/bmc"
 
 	// Import all Kubernetes client auth plugins (e.g. Azure, GCP, OIDC, etc.)
@@ -42,16 +44,20 @@ import (
 
 	"github.com/ironcore-dev/controller-utils/conditionutils"
 	baseboardv1alpha1 "github.com/ironcore-dev/metal-maintenance-operator/api/baseboard/v1alpha1"
+	discoveryv1alpha1 "github.com/ironcore-dev/metal-maintenance-operator/api/discovery/v1alpha1"
 	maintenancev1alpha1 "github.com/ironcore-dev/metal-maintenance-operator/api/maintenance/v1alpha1"
 	readinessv1alpha1 "github.com/ironcore-dev/metal-maintenance-operator/api/readiness/v1alpha1"
 	systemv1alpha1 "github.com/ironcore-dev/metal-maintenance-operator/api/system/v1alpha1"
 	vendorconsolev1alpha1 "github.com/ironcore-dev/metal-maintenance-operator/api/vendorconsole/v1alpha1"
 	baseboardctrl "github.com/ironcore-dev/metal-maintenance-operator/internal/controller/baseboard"
+	discoveryctrl "github.com/ironcore-dev/metal-maintenance-operator/internal/controller/discovery"
 	maintenancectrl "github.com/ironcore-dev/metal-maintenance-operator/internal/controller/maintenance"
 	readinessctrl "github.com/ironcore-dev/metal-maintenance-operator/internal/controller/readiness"
 	systemctrl "github.com/ironcore-dev/metal-maintenance-operator/internal/controller/system"
 	vendorconsolectrl "github.com/ironcore-dev/metal-maintenance-operator/internal/controller/vendorconsole"
 	"github.com/ironcore-dev/metal-maintenance-operator/internal/indexers"
+	"github.com/ironcore-dev/metal-maintenance-operator/internal/metrics"
+	"github.com/ironcore-dev/metal-maintenance-operator/internal/token"
 	utils "github.com/ironcore-dev/metal-maintenance-operator/internal/utils"
 	webhookbaseboardv1alpha1 "github.com/ironcore-dev/metal-maintenance-operator/internal/webhook/baseboard/v1alpha1"
 	webhooksystemv1alpha1 "github.com/ironcore-dev/metal-maintenance-operator/internal/webhook/system/v1alpha1"
@@ -75,6 +81,7 @@ func init() {
 	utilruntime.Must(metalv1alpha1.AddToScheme(scheme))
 	utilruntime.Must(maintenancev1alpha1.AddToScheme(scheme))
 	utilruntime.Must(systemv1alpha1.AddToScheme(scheme))
+	utilruntime.Must(discoveryv1alpha1.AddToScheme(scheme))
 	// +kubebuilder:scaffold:scheme
 }
 
@@ -95,10 +102,25 @@ func main() {
 	var sanitizationNamespace string
 	var sanitizationImage string
 	var sanitizationTolerations []metalv1alpha1.Toleration
+	var enableDiscovery bool
+	var discoveryNamespace string
+	var probeImage string
+	var probeOSImage string
+	var probeEnableSSH bool
+	var probeEnablePasswd bool
+	var probeUser string
+	var probeNTPServers string
+	var registryURL string
+	var registryBindAddress string
+	var registryDataMaxAge time.Duration
+	var registryResyncInterval time.Duration
 	var reportBaseURL string
 	var sanitizedServerAddress string
+	var sanitizationTokenExpiry time.Duration
+	var discoveryTokenExpiry time.Duration
 	var managerNamespace string
 	var configMapCacheNamespaces string
+	var secretCacheNamespaces string
 	var defaultProtocol string
 	var skipCertValidation bool
 	var resyncInterval time.Duration
@@ -130,6 +152,33 @@ func main() {
 	flag.StringVar(&sanitizationImage, "sanitization-image", "", "OS image for the sanitization job.")
 	cli.TolerationsVar(&sanitizationTolerations, "sanitization-tolerations", sanitizationTolerations,
 		"Tolerations on the sanitization claim. Formatted key=[value]:effect.")
+	flag.BoolVar(&enableDiscovery, "enable-discovery", false,
+		"Enable the server discovery flow: claim Servers tainted with the Undiscovered taint, "+
+			"boot metalprobe on them and record the reported data in Metadata objects.")
+	flag.StringVar(&discoveryNamespace, "discovery-namespace", "",
+		"Namespace where discovery ServerClaims, ignition secrets and Metadata objects are created. "+
+			"Defaults to --manager-namespace.")
+	flag.StringVar(&probeImage, "probe-image", "", "Image of the metalprobe agent run during discovery.")
+	flag.StringVar(&probeOSImage, "probe-os-image", "", "OS image for the discovery boot of a Server.")
+	flag.BoolVar(&probeEnableSSH, "probe-enable-ssh", false,
+		"Generate a per-server ephemeral ECDSA SSH keypair and inject it into the discovery ignition. "+
+			"The public and private key are stored in the server's ignition secret.")
+	flag.BoolVar(&probeEnablePasswd, "probe-enable-passwd", false,
+		"Generate a per-server random 16-char alphanumeric password and inject it into the discovery ignition. "+
+			"The plaintext password is stored in the server's ignition secret.")
+	flag.StringVar(&probeUser, "probe-user", "metal",
+		"Username created in the discovery ignition when --probe-enable-ssh or --probe-enable-passwd is set. "+
+			"Stored in the server's ignition secret under 'probe-user'.")
+	flag.StringVar(&probeNTPServers, "probe-ntp-servers", "",
+		"Space-separated NTP server hostnames to configure in the discovery ignition via systemd-timesyncd.")
+	flag.StringVar(&registryURL, "registry-url", "", "Externally reachable URL of the discovery registry. "+
+		"Falls back to the REGISTRY_ADDRESS env var and --registry-bind-address port.")
+	flag.StringVar(&registryBindAddress, "registry-bind-address", ":10000",
+		"Address the discovery registry HTTP server binds to.")
+	flag.DurationVar(&registryDataMaxAge, "registry-data-max-age", 2*time.Minute,
+		"Maximum age of registry data to accept for discovery completion.")
+	flag.DurationVar(&registryResyncInterval, "registry-resync-interval", 10*time.Second,
+		"Interval at which the registry is polled for new server discovery data.")
 	flag.StringVar(&reportBaseURL, "report-base-url", "",
 		"Base URL of the sanitization callback server "+
 			"(e.g. http://metal-maintenance-operator.my-ns.svc.cluster.local:8082). "+
@@ -137,17 +186,31 @@ func main() {
 	flag.StringVar(&sanitizedServerAddress, "sanitized-server-address", ":8082",
 		"Address the sanitization callback HTTP server binds to. "+
 			"Sanitizers running on bare metal POST here to report completion.")
+	flag.DurationVar(&sanitizationTokenExpiry, "sanitization-token-expiry", 24*time.Hour,
+		"How long a sanitization JWT token is valid. "+
+			"Must exceed the longest expected sanitization (wipe) duration.")
+	flag.DurationVar(&discoveryTokenExpiry, "discovery-token-expiry", 10*time.Minute,
+		"How long a discovery JWT token is valid. "+
+			"Should be longer than the maximum expected discovery boot duration.")
 	flag.StringVar(&managerNamespace, "manager-namespace", "",
 		"Namespace the manager runs in (used for BMC/BIOS controller secrets and boot configs).")
 	flag.StringVar(&configMapCacheNamespaces, "configmap-cache-namespaces", "",
-		"Comma-separated white-list of additional namespaces the manager's ConfigMap cache watches, "+
-			"on top of the telemetry ConfigMap.")
+		"Comma-separated white-list of additional namespaces the manager's ConfigMap cache watches.")
+	flag.StringVar(&secretCacheNamespaces, "secret-cache-namespaces", "",
+		"Comma-separated white-list of namespaces the manager's Secret cache watches. When set, reads of Secrets "+
+			"outside these namespaces through the manager client fail. "+
+			"--manager-namespace and --sanitization-namespace are added automatically. "+
+			"A non-empty value must name at least one namespace. Empty leaves the cache unrestricted.")
 	flag.StringVar(&defaultProtocol, "default-protocol", string(metalv1alpha1.HTTPProtocolScheme),
 		"Default BMC protocol scheme (e.g. https).")
 	flag.BoolVar(&skipCertValidation, "skip-cert-validation", false,
 		"Skip TLS certificate validation for BMC connections.")
 	flag.DurationVar(&resyncInterval, "resync-interval", 2*time.Minute,
 		"Resync interval for BMC/BIOS maintenance controllers.")
+	var bootstrapRetryDelay time.Duration
+	flag.DurationVar(&bootstrapRetryDelay, "bmcuser-bootstrap-retry-delay", 30*time.Second,
+		"Back-off before re-attempting a BMCUser credential prove that has not yet succeeded "+
+			"(e.g. a freshly created BMC account that does not authenticate immediately).")
 	var defaultFailedAutoRetryCountInt int
 	flag.IntVar(&defaultFailedAutoRetryCountInt, "default-failed-auto-retry-count", 3,
 		"Number of automatic retries before a maintenance task is marked failed.")
@@ -179,46 +242,15 @@ func main() {
 		"Namespace of the FirmwareUpdate ConfigMap. Defaults to POD_NAMESPACE. Ignored when "+
 			"--firmwareupdate-config-name is empty.")
 
-	// Telemetry collector flags. The whole pipeline is gated by
-	// --enable-telemetry — when off (the default), zero telemetry
-	// Runnables are added to the manager and the operator behaves
-	// exactly like a pure maintenance operator.
 	var (
-		enableTelemetry                bool
-		telemetryConfigName            string
-		telemetryConfigNamespace       string
-		telemetryReceiverURL           string
-		telemetryEventsAddr            string
-		telemetryInsecureTLS           bool
-		telemetryEnableCriticalHandler bool
-		telemetrySubscriberID          string
+		bmcUserConfigName      string
+		bmcUserConfigNamespace string
 	)
-	flag.BoolVar(&enableTelemetry, "enable-telemetry", false,
-		"Enable the BMC event-push pipeline: subscribes for Event-format pushes on event-eligible BMCs, "+
-			"receives them at --telemetry-events-bind-address, and (optionally) writes a "+
-			"CriticalEventReceived condition on matching Servers via the readiness bridge. "+
-			"Metric scraping is a separate concern handled by an external redfish-exporter that "+
-			"scrapes BMCs via the always-on /sd/bmcs service-discovery endpoint.")
-	flag.StringVar(&telemetryConfigName, "telemetry-config-name", "telemetry-collector-config",
-		"Name of the ConfigMap holding the telemetry configuration. Ignored when --enable-telemetry=false.")
-	flag.StringVar(&telemetryConfigNamespace, "telemetry-config-namespace", "",
-		"Namespace of the telemetry ConfigMap. Defaults to POD_NAMESPACE.")
-	flag.StringVar(&telemetryReceiverURL, "telemetry-receiver-url", "",
-		"Externally-reachable base URL BMCs POST events to. Required when --enable-telemetry is set.")
-	flag.StringVar(&telemetryEventsAddr, "telemetry-events-bind-address", ":9092",
-		"Listen address for the Redfish event receiver.")
-	flag.BoolVar(&telemetryInsecureTLS, "telemetry-bmc-insecure-tls", false,
-		"Skip TLS verification when the operator dials BMCs. Default false (secure). ")
-	flag.BoolVar(&telemetryEnableCriticalHandler, "telemetry-enable-critical-event-handler", false,
-		"When true, Critical-severity Redfish events set a CriticalEventReceived condition on the matching Server. "+
-			"The operator does not create any ServerReadinessRule; apply "+
-			"config/samples/serverreadinessrule-critical-event.yaml (or equivalent) by hand to consume the condition.")
-	flag.StringVar(&telemetrySubscriberID, "telemetry-subscriber-id", "",
-		"Single path segment that scopes this binary's subscriptions when multiple subscribers "+
-			"(e.g. the maintenance operator and an external redfish-exporter) share a BMC fleet. "+
-			"Becomes the <subscriberID> segment in /serverevents/<subscriberID>/alerts/<bmcName>. "+
-			"Empty defaults to \"metal-maintenance-operator\" — set explicitly only when running "+
-			"alongside another subscriber against the same BMCs.")
+	flag.StringVar(&bmcUserConfigName, "bmcuser-config-name", "",
+		"Name of the ConfigMap holding BMCUser password-policy overrides (per-vendor max length and special "+
+			"characters, and the global fallback length). Leave empty (the default) to disable ConfigMap-based overrides.")
+	flag.StringVar(&bmcUserConfigNamespace, "bmcuser-config-namespace", "",
+		"Namespace of the BMCUser ConfigMap. Defaults to POD_NAMESPACE. Ignored when --bmcuser-config-name is empty.")
 
 	opts := zap.Options{
 		Development: true,
@@ -253,13 +285,49 @@ func main() {
 		setupLog.Error(nil, "Manager configuration omitted --manager-namespace and POD_NAMESPACE is not set")
 		os.Exit(1)
 	}
+	secretCacheNS, err := parseSecretCacheNamespaces(secretCacheNamespaces)
+	if err != nil {
+		setupLog.Error(err, "Invalid --secret-cache-namespaces")
+		os.Exit(1)
+	}
 
-	if enableTelemetry && telemetryConfigNamespace == "" {
-		telemetryConfigNamespace = os.Getenv("POD_NAMESPACE")
-		if telemetryConfigNamespace == "" {
-			setupLog.Error(nil,
-				"Telemetry ConfigMap namespace resolution failed: neither --telemetry-config-namespace nor POD_NAMESPACE is set")
+	if discoveryNamespace == "" {
+		discoveryNamespace = managerNamespace
+	}
+
+	if resyncInterval <= 0 {
+		setupLog.Error(nil, "Must specify a positive --resync-interval")
+		os.Exit(1)
+	}
+
+	if enableDiscovery {
+		if registryResyncInterval <= 0 {
+			setupLog.Error(nil, "Must specify a positive --registry-resync-interval when discovery is enabled")
 			os.Exit(1)
+		}
+		if registryDataMaxAge <= 0 {
+			setupLog.Error(nil, "Must specify a positive --registry-data-max-age when discovery is enabled")
+			os.Exit(1)
+		}
+		if probeImage == "" {
+			setupLog.Error(nil, "Must specify --probe-image when discovery is enabled")
+			os.Exit(1)
+		}
+		if probeOSImage == "" {
+			setupLog.Error(nil, "Must specify --probe-os-image when discovery is enabled")
+			os.Exit(1)
+		}
+		if registryURL == "" {
+			registryAddr := os.Getenv("REGISTRY_ADDRESS")
+			if registryAddr == "" {
+				setupLog.Error(nil, "Must specify --registry-url or REGISTRY_ADDRESS when discovery is enabled")
+				os.Exit(1)
+			}
+			registryURL, err = registryFallbackURL(registryAddr, registryBindAddress)
+			if err != nil {
+				setupLog.Error(err, "Invalid --registry-bind-address")
+				os.Exit(1)
+			}
 		}
 	}
 
@@ -269,6 +337,16 @@ func main() {
 			setupLog.Error(nil,
 				"FirmwareUpdate ConfigMap namespace resolution failed: neither "+
 					"--firmwareupdate-config-namespace nor POD_NAMESPACE is set")
+			os.Exit(1)
+		}
+	}
+
+	if bmcUserConfigName != "" && bmcUserConfigNamespace == "" {
+		bmcUserConfigNamespace = os.Getenv("POD_NAMESPACE")
+		if bmcUserConfigNamespace == "" {
+			setupLog.Error(nil,
+				"BMCUser ConfigMap namespace resolution failed: neither "+
+					"--bmcuser-config-namespace nor POD_NAMESPACE is set")
 			os.Exit(1)
 		}
 	}
@@ -347,12 +425,18 @@ func main() {
 		LeaderElectionID:        "88d880f0.metal.ironcore.dev",
 		LeaderElectionNamespace: leaderElectionNamespace,
 		Cache: cache.Options{
-			ByObject: configMapCacheByObject(
-				splitAndTrim(configMapCacheNamespaces),
-				namedConfigMapRefs(
-					enableTelemetry, telemetryConfigNamespace, telemetryConfigName,
-					firmwareUpdateConfigNamespace, firmwareUpdateConfigName,
-				)...,
+			ByObject: cacheByObject(
+				configMapCacheByObject(
+					splitAndTrim(configMapCacheNamespaces),
+					namedConfigMapRefs(
+						firmwareUpdateConfigNamespace, firmwareUpdateConfigName,
+						bmcUserConfigNamespace, bmcUserConfigName,
+					)...,
+				),
+				secretCacheByObject(
+					secretCacheNS,
+					managerNamespace, sanitizationNamespace,
+				),
 			),
 		},
 		// LeaderElectionReleaseOnCancel defines if the leader should step down voluntarily
@@ -372,12 +456,36 @@ func main() {
 		os.Exit(1)
 	}
 
-	if err := promsink.NewFirmwareStateCollector(mgr.GetClient(), ctrlmetrics.Registry); err != nil {
-		setupLog.Error(err, "Failed to register FirmwareStateCollector")
+	accessor := conditionutils.NewAccessor(conditionutils.AccessorOptions{})
+	bmcOpts := metalv1alpha1bmc.Options{
+		BasicAuth:            true,
+		PowerPollingInterval: 5 * time.Second,
+		PowerPollingTimeout:  2 * time.Minute,
+	}
+	protocol := metalv1alpha1.ProtocolScheme(defaultProtocol)
+
+	const hmacKeyName = "metal-maintenance-operator-hmac-key"
+	const sanitizationSigningKeyName = "metal-maintenance-operator-sanitization-signing-key"
+	bootstrapClient, err := client.New(mgr.GetConfig(), client.Options{Scheme: mgr.GetScheme()})
+	if err != nil {
+		setupLog.Error(err, "Failed to create bootstrap client for HMAC signing key")
 		os.Exit(1)
 	}
-	if err := promsink.NewSettingsStateCollector(mgr.GetClient(), ctrlmetrics.Registry); err != nil {
-		setupLog.Error(err, "Failed to register SettingsStateCollector")
+	hmacKey, err := utils.EnsureHMACKey(context.Background(), bootstrapClient, managerNamespace, hmacKeyName)
+	if err != nil {
+		setupLog.Error(err, "Failed to ensure HMAC signing key")
+		os.Exit(1)
+	}
+	sanitizationSigningKey, err := utils.EnsureSigningKey(
+		context.Background(), bootstrapClient, managerNamespace, sanitizationSigningKeyName)
+	if err != nil {
+		setupLog.Error(err, "Failed to ensure sanitization signing key")
+		os.Exit(1)
+	}
+	discoverySigningKey, err := utils.EnsureSigningKey(
+		context.Background(), bootstrapClient, managerNamespace, token.DiscoveryTokenSigningSecretName)
+	if err != nil {
+		setupLog.Error(err, "Failed to ensure discovery signing key")
 		os.Exit(1)
 	}
 
@@ -389,14 +497,54 @@ func main() {
 		os.Exit(1)
 	}
 
+	if enableDiscovery {
+		registryServer := registry.NewServer(ctrl.Log.WithName("registry"), registryBindAddress, discoverySigningKey)
+		if err := mgr.Add(registryServer); err != nil {
+			setupLog.Error(err, "Unable to add registry server runnable")
+			os.Exit(1)
+		}
+
+		if err = (&discoveryctrl.ServerDiscoveryReconciler{
+			Client:             mgr.GetClient(),
+			Scheme:             mgr.GetScheme(),
+			DiscoveryNamespace: discoveryNamespace,
+			ProbeOSImage:       probeOSImage,
+			IgnitionProvider: (&ignition.DiscoveryProvider{
+				ProbeImage:   probeImage,
+				RegistryURL:  registryURL,
+				EnableSSH:    probeEnableSSH,
+				EnablePasswd: probeEnablePasswd,
+				User:         probeUser,
+				SigningKey:   discoverySigningKey,
+				TokenExpiry:  discoveryTokenExpiry,
+				NTPServers:   probeNTPServers,
+			}).Ignition,
+			IgnitionSecretNeedsUpdate: func(secret *corev1.Secret) bool {
+				return len(discoverySigningKey) > 0 &&
+					!bytes.Contains(secret.Data["ignition"], []byte("--registry-token="))
+			},
+			Registry:           registryServer,
+			RegistryDataMaxAge: registryDataMaxAge,
+			ResyncInterval:     registryResyncInterval,
+		}).SetupWithManager(mgr); err != nil {
+			setupLog.Error(err, "Unable to create ServerDiscovery controller")
+			os.Exit(1)
+		}
+		setupLog.Info("Enabled server discovery", "registryURL", registryURL)
+	}
+
 	if err = (&maintenancectrl.ServerSanitizationReconciler{
 		Client:                  mgr.GetClient(),
 		Scheme:                  mgr.GetScheme(),
 		SanitizationNamespace:   sanitizationNamespace,
 		SanitizationImage:       sanitizationImage,
 		SanitizationTolerations: sanitizationTolerations,
+		SigningKey:              sanitizationSigningKey,
+		TokenExpiry:             sanitizationTokenExpiry,
 		SanitizationIgnitionProvider: (&ignition.SanitizationProvider{
 			ReportBaseURL: reportBaseURL,
+			SigningKey:    sanitizationSigningKey,
+			TokenExpiry:   sanitizationTokenExpiry,
 		}).Ignition,
 	}).SetupWithManager(mgr); err != nil {
 		setupLog.Error(err, "Unable to create ServerSanitization controller")
@@ -407,14 +555,16 @@ func main() {
 		Client:                mgr.GetClient(),
 		SanitizationNamespace: sanitizationNamespace,
 		Address:               sanitizedServerAddress,
+		SigningKey:            sanitizationSigningKey,
 	}).SetupWithManager(mgr); err != nil {
 		setupLog.Error(err, "Unable to create Sanitized handler")
 		os.Exit(1)
 	}
 
 	if err = (&readinessctrl.ServerWiringReconciler{
-		Client: mgr.GetClient(),
-		Scheme: mgr.GetScheme(),
+		Client:             mgr.GetClient(),
+		Scheme:             mgr.GetScheme(),
+		DiscoveryNamespace: discoveryNamespace,
 	}).SetupWithManager(mgr); err != nil {
 		setupLog.Error(err, "Unable to create ServerWiring controller")
 		os.Exit(1)
@@ -434,26 +584,6 @@ func main() {
 		ResyncInterval: resyncInterval,
 	}).SetupWithManager(mgr); err != nil {
 		setupLog.Error(err, "Unable to create ServerMaintenance controller")
-		os.Exit(1)
-	}
-
-	accessor := conditionutils.NewAccessor(conditionutils.AccessorOptions{})
-	bmcOpts := metalv1alpha1bmc.Options{
-		BasicAuth:            true,
-		PowerPollingInterval: 5 * time.Second,
-		PowerPollingTimeout:  2 * time.Minute,
-	}
-	protocol := metalv1alpha1.ProtocolScheme(defaultProtocol)
-
-	const hmacKeyName = "metal-maintenance-operator-hmac-key"
-	bootstrapClient, err := client.New(mgr.GetConfig(), client.Options{Scheme: mgr.GetScheme()})
-	if err != nil {
-		setupLog.Error(err, "Failed to create bootstrap client for HMAC signing key")
-		os.Exit(1)
-	}
-	hmacKey, err := utils.EnsureHMACKey(context.Background(), bootstrapClient, managerNamespace, hmacKeyName)
-	if err != nil {
-		setupLog.Error(err, "Failed to ensure HMAC signing key")
 		os.Exit(1)
 	}
 
@@ -546,13 +676,12 @@ func main() {
 	var firmwareUpdateConfigLoader *configloader.Loader[config.FirmwareUpdateConfig]
 	if firmwareUpdateConfigName != "" && firmwareUpdateConfigNamespace != "" {
 		firmwareUpdateConfigLoader = &configloader.Loader[config.FirmwareUpdateConfig]{
-			Cache:         mgr.GetCache(),
-			Client:        mgr.GetClient(),
-			Namespace:     firmwareUpdateConfigNamespace,
-			Name:          firmwareUpdateConfigName,
-			Parse:         config.ParseFirmwareUpdateConfig,
-			Log:           ctrl.Log.WithName("firmwareupdate-config-loader"),
-			EventRecorder: mgr.GetEventRecorder("metal-maintenance-operator"),
+			Cache:     mgr.GetCache(),
+			Client:    mgr.GetClient(),
+			Namespace: firmwareUpdateConfigNamespace,
+			Name:      firmwareUpdateConfigName,
+			Parse:     config.ParseFirmwareUpdateConfig,
+			Log:       ctrl.Log.WithName("firmwareupdate-config-loader"),
 		}
 		if err := mgr.Add(firmwareUpdateConfigLoader); err != nil {
 			setupLog.Error(err, "Unable to register FirmwareUpdate ConfigMap loader")
@@ -635,13 +764,33 @@ func main() {
 		}
 	}
 
+	var bmcUserConfigLoader *configloader.Loader[config.BMCUserConfig]
+	if bmcUserConfigName != "" && bmcUserConfigNamespace != "" {
+		bmcUserConfigLoader = &configloader.Loader[config.BMCUserConfig]{
+			Cache:     mgr.GetCache(),
+			Client:    mgr.GetClient(),
+			Namespace: bmcUserConfigNamespace,
+			Name:      bmcUserConfigName,
+			Parse:     config.ParseBMCUserConfig,
+			Log:       ctrl.Log.WithName("bmcuser-config-loader"),
+		}
+		if err := mgr.Add(bmcUserConfigLoader); err != nil {
+			setupLog.Error(err, "Unable to register BMCUser ConfigMap loader")
+			os.Exit(1)
+		}
+		setupLog.Info("Enabled BMCUser ConfigMap overrides",
+			"configMap", bmcUserConfigNamespace+"/"+bmcUserConfigName)
+	}
+
 	if err = (&baseboardctrl.BMCUserReconciler{
-		Client:             mgr.GetClient(),
-		Scheme:             mgr.GetScheme(),
-		ManagerNamespace:   managerNamespace,
-		DefaultProtocol:    protocol,
-		SkipCertValidation: skipCertValidation,
-		BMCOptions:         bmcOpts,
+		Client:              mgr.GetClient(),
+		Scheme:              mgr.GetScheme(),
+		ManagerNamespace:    managerNamespace,
+		DefaultProtocol:     protocol,
+		SkipCertValidation:  skipCertValidation,
+		BMCOptions:          bmcOpts,
+		BootstrapRetryDelay: bootstrapRetryDelay,
+		ConfigLoader:        bmcUserConfigLoader,
 	}).SetupWithManager(mgr); err != nil {
 		setupLog.Error(err, "Failed to create BMCUser controller")
 		os.Exit(1)
@@ -654,6 +803,7 @@ func main() {
 		DefaultProtocol:    protocol,
 		SkipCertValidation: skipCertValidation,
 		BMCOptions:         bmcOpts,
+		ConfigLoader:       bmcUserConfigLoader,
 	}).SetupWithManager(mgr); err != nil {
 		setupLog.Error(err, "Failed to create BMCUserSet controller")
 		os.Exit(1)
@@ -665,47 +815,20 @@ func main() {
 		SkipCertValidation: skipCertValidation,
 		BMCOptions:         bmcOpts,
 		ResyncInterval:     resyncInterval,
+		ConfigLoader:       bmcUserConfigLoader,
 	}).SetupWithManager(mgr); err != nil {
 		setupLog.Error(err, "Failed to create BMCUserRotation controller")
 		os.Exit(1)
 	}
 	// +kubebuilder:scaffold:builder
 
-	if enableTelemetry {
-		if err := telemetryruntime.AddTo(mgr, telemetryruntime.Options{
-			ConfigName:                 telemetryConfigName,
-			ConfigNamespace:            telemetryConfigNamespace,
-			ReceiverURL:                telemetryReceiverURL,
-			EventsAddr:                 telemetryEventsAddr,
-			InsecureTLS:                telemetryInsecureTLS,
-			SubscriberID:               telemetrySubscriberID,
-			EnableCriticalEventHandler: telemetryEnableCriticalHandler,
-		}); err != nil {
-			setupLog.Error(err, "Failed to add telemetry pipeline")
-			os.Exit(1)
-		}
-		setupLog.Info("Enabled telemetry pipeline",
-			"configMap", telemetryConfigNamespace+"/"+telemetryConfigName,
-			"receiverURL", telemetryReceiverURL)
-	}
-
-	// BMC service-discovery endpoint.
-	sdHandler := &discovery.Handler{
-		Client: mgr.GetClient(),
-		Log:    ctrl.Log.WithName("discovery"),
-	}
-	if err := mgr.AddMetricsServerExtraHandler(discovery.Path, sdHandler); err != nil {
-		setupLog.Error(err, "Failed to register BMC service discovery handler", "path", discovery.Path)
+	if err := metrics.NewFirmwareStateCollector(mgr.GetClient(), ctrlmetrics.Registry); err != nil {
+		setupLog.Error(err, "Unable to register FirmwareStateCollector")
 		os.Exit(1)
 	}
-	if metricsAddr == "0" || metricsAddr == "" {
-		setupLog.Info("BMC service discovery registered but metrics server is disabled",
-			"path", discovery.Path,
-			"hint", "set --metrics-bind-address to enable")
-	} else {
-		setupLog.Info("Registered BMC service discovery on metrics server",
-			"path", discovery.Path,
-			"metricsBindAddress", metricsAddr)
+	if err := metrics.NewSettingsStateCollector(mgr.GetClient(), ctrlmetrics.Registry); err != nil {
+		setupLog.Error(err, "Unable to register SettingsStateCollector")
+		os.Exit(1)
 	}
 
 	if err := mgr.AddHealthzCheck("healthz", healthz.Ping); err != nil {
@@ -732,20 +855,18 @@ type namedConfigMapRef struct {
 }
 
 // namedConfigMapRefs builds the list of namedConfigMapRefs for
-// configMapCacheByObject from each feature's enabled flag and
-// namespace/name pair. Disabled or incompletely-configured features are
-// silently skipped (configMapCacheByObject already treats an empty list as
-// "no restriction needed" for that entry).
+// configMapCacheByObject from each feature's namespace/name pair.
+// Incompletely-configured features are silently skipped.
 func namedConfigMapRefs(
-	telemetryEnabled bool, telemetryNS, telemetryName string,
 	firmwareUpdateConfigNS, firmwareUpdateConfigName string,
+	bmcUserConfigNS, bmcUserConfigName string,
 ) []namedConfigMapRef {
 	var refs []namedConfigMapRef
-	if telemetryEnabled && telemetryNS != "" && telemetryName != "" {
-		refs = append(refs, namedConfigMapRef{Namespace: telemetryNS, Name: telemetryName})
-	}
 	if firmwareUpdateConfigName != "" && firmwareUpdateConfigNS != "" {
 		refs = append(refs, namedConfigMapRef{Namespace: firmwareUpdateConfigNS, Name: firmwareUpdateConfigName})
+	}
+	if bmcUserConfigName != "" && bmcUserConfigNS != "" {
+		refs = append(refs, namedConfigMapRef{Namespace: bmcUserConfigNS, Name: bmcUserConfigName})
 	}
 	return refs
 }
@@ -792,6 +913,56 @@ func configMapCacheByObject(extraNamespaces []string, namedRefs ...namedConfigMa
 			Namespaces: namespaces,
 		},
 	}
+}
+
+// secretCacheByObject restricts the manager's Secret informer to extraNamespaces plus alwaysNamespaces
+// (the namespaces the operator itself needs). A Secret outside them cannot be read through the
+// manager's client. An empty extraNamespaces means no restriction, so existing setups keep working.
+func secretCacheByObject(extraNamespaces []string, alwaysNamespaces ...string) map[client.Object]cache.ByObject {
+	if len(extraNamespaces) == 0 {
+		return nil
+	}
+	namespaces := map[string]cache.Config{}
+	for _, ns := range append(slices.Clone(extraNamespaces), alwaysNamespaces...) {
+		if ns != "" {
+			namespaces[ns] = cache.Config{}
+		}
+	}
+	return map[client.Object]cache.ByObject{
+		&corev1.Secret{}: {Namespaces: namespaces},
+	}
+}
+
+// cacheByObject merges ByObject maps, skipping nil ones; it returns nil if all are nil.
+func cacheByObject(maps ...map[client.Object]cache.ByObject) map[client.Object]cache.ByObject {
+	var merged map[client.Object]cache.ByObject
+	for _, m := range maps {
+		for obj, byObject := range m {
+			if merged == nil {
+				merged = map[client.Object]cache.ByObject{}
+			}
+			merged[obj] = byObject
+		}
+	}
+	return merged
+}
+
+func registryFallbackURL(host, bindAddress string) (string, error) {
+	_, port, err := net.SplitHostPort(bindAddress)
+	if err != nil {
+		return "", err
+	}
+	return "http://" + net.JoinHostPort(host, port), nil
+}
+
+// parseSecretCacheNamespaces parses --secret-cache-namespaces. A non-empty value that names no namespace is
+// rejected so a typo cannot silently leave the Secret cache unrestricted.
+func parseSecretCacheNamespaces(s string) ([]string, error) {
+	namespaces := splitAndTrim(s)
+	if s != "" && len(namespaces) == 0 {
+		return nil, fmt.Errorf("value %q names no namespace; leave the flag empty to keep the Secret cache unrestricted", s)
+	}
+	return namespaces, nil
 }
 
 // splitAndTrim splits a comma-separated list, trims whitespace from each

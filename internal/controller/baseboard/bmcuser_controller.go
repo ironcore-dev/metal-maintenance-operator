@@ -1,4 +1,4 @@
-// SPDX-FileCopyrightText: SAP SE or an SAP affiliate company and IronCore contributors
+// SPDX-FileCopyrightText: Contributors to the IronCore project
 // SPDX-License-Identifier: Apache-2.0
 
 package baseboard
@@ -7,6 +7,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"net"
 	"slices"
 	"time"
 
@@ -23,6 +24,8 @@ import (
 
 	"github.com/ironcore-dev/controller-utils/clientutils"
 	baseboardv1alpha1 "github.com/ironcore-dev/metal-maintenance-operator/api/baseboard/v1alpha1"
+	"github.com/ironcore-dev/metal-maintenance-operator/internal/configloader"
+	"github.com/ironcore-dev/metal-maintenance-operator/internal/controller/config"
 	utils "github.com/ironcore-dev/metal-maintenance-operator/internal/utils"
 	metalv1alpha1 "github.com/ironcore-dev/metal-operator/api/v1alpha1"
 	"github.com/ironcore-dev/metal-operator/bmc"
@@ -39,6 +42,11 @@ const (
 	conditionTypeCredentialsBootstrapped = "CredentialsBootstrapped"
 	reasonCredentialsBootstrapped        = "CredentialsBootstrapped"
 	reasonCredentialsPending             = "CredentialsPending"
+	// reasonLoginFailed marks CredentialsBootstrapped=False when the generated
+	// credential was applied to the BMC account but the subsequent live-auth
+	// check (bmcConnectionTest) was rejected with HTTP 401/403. This distinguishes
+	// "attempted and rejected" from the generic "not yet proven" pending state.
+	reasonLoginFailed = "LoginFailed"
 
 	// conditionTypePasswordValid is False when a user-supplied password in the
 	// referenced BMCSecret violates the BMC's reported length limits. The controller
@@ -54,7 +62,19 @@ const (
 	reasonAccountActive        = "AccountActive"
 	reasonAccountTTLExpired    = "TTLExpired"
 	reasonAccountReactivated   = "Reactivated"
+
+	// conditionTypeReady is the top-level summary condition. True when the account
+	// exists on the BMC, credentials are valid, the account is enabled, and not locked.
+	conditionTypeReady = "Ready"
+	reasonReady        = "Ready"
+	reasonNotReady     = "NotReady"
 )
+
+// errBMCUnreachable is returned by bmcConnectionTest when the BMC is temporarily
+// unreachable due to a network-level error (connection reset, timeout, etc.).
+// It signals an inconclusive result: the credential was not rejected, but could
+// not be verified. Callers should requeue rather than treat it as success or failure.
+var errBMCUnreachable = errors.New("BMC temporarily unreachable")
 
 // rotationFailureRetryDelay returns the configured back-off delay, defaulting to 5 minutes.
 func (r *BMCUserReconciler) rotationFailureDelay() time.Duration {
@@ -62,6 +82,19 @@ func (r *BMCUserReconciler) rotationFailureDelay() time.Duration {
 		return r.RotationFailureRetryDelay
 	}
 	return 5 * time.Minute
+}
+
+// bootstrapRetryDelay returns the back-off before re-attempting a credential
+// prove that has not yet succeeded, defaulting to 30 seconds. A newly created
+// BMC account may not authenticate on the immediately following request (e.g. a
+// BMC that activates the account with a short delay), and the live-auth check
+// swallows HTTP 401/403 rather than erroring, so without this requeue a stuck
+// BMCUser would only be re-driven by an incidental watch event.
+func (r *BMCUserReconciler) bootstrapRetryDelay() time.Duration {
+	if r.BootstrapRetryDelay > 0 {
+		return r.BootstrapRetryDelay
+	}
+	return 30 * time.Second
 }
 
 // BMCUserReconciler reconciles a BMCUser object
@@ -78,6 +111,47 @@ type BMCUserReconciler struct {
 	// RotationFailureRetryDelay is the minimum back-off before retrying after a
 	// failed rotation. Defaults to 5 minutes.
 	RotationFailureRetryDelay time.Duration
+	// BootstrapRetryDelay is the back-off before re-attempting a credential prove
+	// that has not yet succeeded (e.g. a freshly created BMC account that does not
+	// authenticate on the immediately following request). Defaults to 30 seconds.
+	BootstrapRetryDelay time.Duration
+	// ConfigLoader, when set, supplies live-reloaded password-policy overrides
+	// (per-vendor max length and special characters, and the global fallback
+	// length) from a ConfigMap. When nil the built-in defaults apply.
+	ConfigLoader *configloader.Loader[config.BMCUserConfig]
+}
+
+// passwordPolicy builds the per-reconcile password policy for the given
+// (already normalized) manufacturer from the live ConfigMap, falling back to
+// built-in defaults for any field the config leaves unset.
+func (r *BMCUserReconciler) passwordPolicy(manufacturer bmc.Manufacturer) utils.PasswordPolicy {
+	var policy utils.PasswordPolicy
+	if r.ConfigLoader == nil {
+		return policy
+	}
+	cfg := r.ConfigLoader.Config()
+	if cfg == nil {
+		return policy
+	}
+	if cfg.DefaultPasswordLength != nil {
+		policy.FallbackLength = cfg.DefaultPasswordLength
+		// Also use DefaultPasswordLength as a global MaxLengthCap so it limits
+		// generation even when the BMC over-reports MaxPasswordLength (e.g. iDRAC
+		// reporting 122) and no vendor-specific entry matches (e.g. manufacturer
+		// is empty during bootstrap). A vendor entry can still override this with
+		// its own MaxPasswordLength.
+		policy.MaxLengthCap = cfg.DefaultPasswordLength
+	}
+	if cfg.DefaultSpecialChars != nil {
+		policy.SpecialChars = cfg.DefaultSpecialChars
+	}
+	if vp, ok := cfg.Vendors[string(manufacturer)]; ok {
+		if vp.MaxPasswordLength != nil {
+			policy.MaxLengthCap = vp.MaxPasswordLength
+		}
+		policy.SpecialChars = vp.SpecialChars
+	}
+	return policy
 }
 
 // +kubebuilder:rbac:groups=baseboard.metal.ironcore.dev,resources=bmcusers,verbs=get;list;watch;create;update;patch;delete
@@ -87,6 +161,7 @@ type BMCUserReconciler struct {
 // +kubebuilder:rbac:groups=metal.ironcore.dev,resources=bmcs,verbs=get;list;watch;update;patch
 // +kubebuilder:rbac:groups=metal.ironcore.dev,resources=bmcsecrets,verbs=get;list;watch;create;update;patch;delete
 // +kubebuilder:rbac:groups="",resources=secrets,verbs=get;list;watch
+// +kubebuilder:rbac:groups="",resources=configmaps,verbs=get;list;watch
 
 // Reconcile is part of the main kubernetes reconciliation loop which aims to
 // move the current state of the cluster closer to the desired state.
@@ -120,20 +195,23 @@ func (r *BMCUserReconciler) reconcile(ctx context.Context, user *baseboardv1alph
 	if err := r.Get(ctx, client.ObjectKey{Name: user.Spec.BMCRef.Name}, bmcObj); err != nil {
 		return ctrl.Result{}, err
 	}
-	if err := r.updateEffectiveSecret(ctx, user, bmcObj); err != nil {
-		return ctrl.Result{}, fmt.Errorf("failed to update effective BMCSecret: %w", err)
+	if result, requeue, err := r.updateEffectiveSecretOrRequeue(ctx, user, bmcObj); err != nil || requeue {
+		return result, err
 	}
 	if modified, err := clientutils.PatchEnsureFinalizer(ctx, r.Client, user, bmcUserFinalizer); err != nil || modified {
 		return ctrl.Result{}, err
 	}
 
-	// Bootstrap: account doesn't exist on the BMC yet (no ID) and no working
-	// credential is known. Credential resolution order:
+	// Bootstrap: no working credential is known yet. Credential resolution order:
 	//  1. set.Spec.SetupCredentialRef (global setup secret, if configured)
 	//  2. user.Status.BootstrapSecretRef (per-BMC factory secret recorded by the Set
 	//     controller before -a might promote a new credential)
 	//  3. getBMCClient (current BMC.Spec.BMCSecretRef — fallback for standalone users)
-	needsBootstrap := user.Status.ID == "" && user.Status.EffectiveBMCSecretRef == nil
+	//
+	// We gate only on EffectiveBMCSecretRef, not on Status.ID == "", so that
+	// re-onboarded BMCs (account exists but credential is stale/unknown) also
+	// follow the setup-credential path instead of getting stuck on getBMCClient.
+	needsBootstrap := user.Status.EffectiveBMCSecretRef == nil
 	var bmcClient bmc.BMC
 	var clientErr error
 	if needsBootstrap {
@@ -159,9 +237,23 @@ func (r *BMCUserReconciler) reconcile(ctx context.Context, user *baseboardv1alph
 		return ctrl.Result{}, fmt.Errorf("failed to update User status: %w", err)
 	}
 
-	if user.Spec.BMCSecretRef == nil {
-		log.V(1).Info("No BMCSecret reference set for User, creating a new one")
-		if err := r.ensureBMCSecretForUser(ctx, bmcClient, user, bmcObj); err != nil {
+	// Now that Status.ID is confirmed, re-run updateEffectiveSecret: the supplied
+	// Spec.BMCSecretRef may actually authenticate (e.g. the credential was valid all
+	// along but Status.ID was blank on a previous reconcile). Only treat the stored
+	// credential as stale (reOnboard) if EffectiveBMCSecretRef is still nil after
+	// this check.
+	if result, requeue, err := r.updateEffectiveSecretOrRequeue(ctx, user, bmcObj); err != nil || requeue {
+		return result, err
+	}
+
+	// reOnboard is true when the account already exists on the BMC (Status.ID is
+	// set) but no working credential is proven (needsBootstrap && EffectiveBMCSecretRef
+	// still nil after the re-check above). In this case the stored BMCSecret is
+	// genuinely stale: generate a fresh one and push it to the BMC using the
+	// setup/bootstrap credential obtained above.
+	reOnboard := user.Status.ID != "" && user.Status.EffectiveBMCSecretRef == nil
+	if user.Spec.BMCSecretRef == nil || reOnboard {
+		if err := r.ensureNewBMCSecretForUser(ctx, bmcClient, user, bmcObj); err != nil {
 			return ctrl.Result{}, fmt.Errorf("failed to handle missing BMCSecret reference: %w", err)
 		}
 	}
@@ -170,31 +262,10 @@ func (r *BMCUserReconciler) reconcile(ctx context.Context, user *baseboardv1alph
 		return ctrl.Result{}, err
 	}
 
-	if user.Status.ID == "" {
-		log.V(1).Info("No BMC account ID set in User status, creating or updating BMC account")
-		_, password, err := bmcutils.GetBMCCredentialsFromSecret(bmcSecret)
-		if err != nil {
-			return ctrl.Result{}, fmt.Errorf("failed to get credentials from BMCSecret: %w", err)
-		}
-		accountService, err := bmcClient.GetAccountService()
-		if err != nil {
-			return ctrl.Result{}, fmt.Errorf("failed to get account service: %w", err)
-		}
-		if err := utils.ValidatePasswordLength(password, accountService.MaxPasswordLength, accountService.MinPasswordLength, bmc.Manufacturer(bmcObj.Status.Manufacturer)); err != nil {
-			log.Info("Password in referenced BMCSecret violates BMC length limits; not applying", "BMCSecret", bmcSecret.Name, "error", err.Error())
-			if condErr := r.setPasswordValidCondition(ctx, user, false, err.Error()); condErr != nil {
-				return ctrl.Result{}, condErr
-			}
-			return ctrl.Result{RequeueAfter: 30 * time.Second}, nil
-		}
-		if err := r.setPasswordValidCondition(ctx, user, true, ""); err != nil {
-			return ctrl.Result{}, err
-		}
-		if err = bmcClient.CreateOrUpdateAccount(ctx, user.Spec.UserName, user.Spec.RoleID, password, true); err != nil {
-			return ctrl.Result{}, fmt.Errorf("failed to create or update BMC account with new password: %w", err)
-		}
-		if err = r.patchUserStatus(ctx, user, bmcClient, metav1.Now()); err != nil {
-			return ctrl.Result{}, fmt.Errorf("failed to update User status after creating BMC account: %w", err)
+	if user.Status.ID == "" || reOnboard {
+		result, done, err := r.ensureBMCAccountAndProve(ctx, user, bmcObj, bmcClient, bmcSecret)
+		if err != nil || done {
+			return result, err
 		}
 	}
 	if err := r.reconcileSecretRef(ctx, user, bmcSecret, bmcClient, bmcObj); err != nil {
@@ -206,6 +277,19 @@ func (r *BMCUserReconciler) reconcile(ctx context.Context, user *baseboardv1alph
 	if err := r.updateCredentialsBootstrappedCondition(ctx, user); err != nil {
 		return ctrl.Result{}, fmt.Errorf("failed to update CredentialsBootstrapped condition: %w", err)
 	}
+	if err := r.updateReadyCondition(ctx, user); err != nil {
+		return ctrl.Result{}, fmt.Errorf("failed to update Ready condition: %w", err)
+	}
+	// If the credential still has not been proven, the generated password was
+	// applied but the live-auth check did not accept it (e.g. the BMC has not yet
+	// activated the account). bmcConnectionTest swallows HTTP 401/403, so requeue
+	// explicitly with a back-off to re-attempt the prove rather than relying on an
+	// incidental watch event. updateCredentialsBootstrappedCondition above surfaces
+	// the stuck state as CredentialsBootstrapped=False (reason LoginFailed).
+	if user.Status.EffectiveBMCSecretRef == nil {
+		log.V(1).Info("Credential not yet proven after account reconcile, requeueing", "retryAfter", r.bootstrapRetryDelay())
+		return ctrl.Result{RequeueAfter: r.bootstrapRetryDelay()}, nil
+	}
 	if err := r.ensureExpiresAtStatus(ctx, user); err != nil {
 		return ctrl.Result{}, fmt.Errorf("failed to update ExpiresAt status: %w", err)
 	}
@@ -213,6 +297,63 @@ func (r *BMCUserReconciler) reconcile(ctx context.Context, user *baseboardv1alph
 		return ctrl.Result{}, fmt.Errorf("failed to reconcile account enabled state: %w", err)
 	}
 	return r.ensureTTLExpiry(ctx, user, bmcClient)
+}
+
+// ensureBMCAccountAndProve creates or updates the BMC account and immediately
+// proves the credential. It returns (result, true, nil) when the caller should
+// return early (password invalid requeue, or unreachable BMC), (zero, false, err)
+// on hard errors, and (zero, false, nil) on success.
+func (r *BMCUserReconciler) ensureBMCAccountAndProve(ctx context.Context, user *baseboardv1alpha1.BMCUser, bmcObj *metalv1alpha1.BMC, bmcClient bmc.BMC, bmcSecret *metalv1alpha1.BMCSecret) (ctrl.Result, bool, error) {
+	requeue, err := r.ensureBMCAccount(ctx, user, bmcObj, bmcClient, bmcSecret)
+	if err != nil {
+		return ctrl.Result{}, false, err
+	}
+	if requeue {
+		return ctrl.Result{RequeueAfter: 30 * time.Second}, true, nil
+	}
+	// The account was just created/updated with the generated credential and
+	// Status.ID is now set. Re-run the prove step in this same reconcile so the
+	// credential is verified immediately, rather than waiting for an incidental
+	// watch event to re-enter reconcile. Without this, EffectiveBMCSecretRef is
+	// never set on the reconcile that creates the account.
+	if err := r.updateEffectiveSecret(ctx, user, bmcObj); err != nil && !errors.Is(err, errBMCUnreachable) {
+		return ctrl.Result{}, false, fmt.Errorf("failed to update effective BMCSecret after account creation: %w", err)
+	}
+	return ctrl.Result{}, false, nil
+}
+
+// ensureBMCAccount creates or updates the BMC account for user using the given
+// client. It returns (true, nil) when the password in bmcSecret is invalid and
+// the caller should requeue, and (false, err) on hard errors.
+func (r *BMCUserReconciler) ensureBMCAccount(ctx context.Context, user *baseboardv1alpha1.BMCUser, bmcObj *metalv1alpha1.BMC, bmcClient bmc.BMC, bmcSecret *metalv1alpha1.BMCSecret) (requeue bool, _ error) {
+	log := ctrl.LoggerFrom(ctx)
+	log.V(1).Info("No BMC account ID set in User status, creating or updating BMC account")
+	_, password, err := bmcutils.GetBMCCredentialsFromSecret(bmcSecret)
+	if err != nil {
+		return false, fmt.Errorf("failed to get credentials from BMCSecret: %w", err)
+	}
+	accountService, err := bmcClient.GetAccountService()
+	if err != nil {
+		return false, fmt.Errorf("failed to get account service: %w", err)
+	}
+	manufacturer := r.resolveManufacturer(ctx, bmcObj, bmcClient)
+	if err := utils.ValidatePasswordLengthWithPolicy(password, accountService.MaxPasswordLength, accountService.MinPasswordLength, manufacturer, r.passwordPolicy(manufacturer)); err != nil {
+		log.Info("Password in referenced BMCSecret violates BMC length limits; not applying", "BMCSecret", bmcSecret.Name, "error", err.Error())
+		if condErr := r.setPasswordValidCondition(ctx, user, false, err.Error()); condErr != nil {
+			return false, condErr
+		}
+		return true, nil
+	}
+	if err := r.setPasswordValidCondition(ctx, user, true, ""); err != nil {
+		return false, err
+	}
+	if err = bmcClient.CreateOrUpdateAccount(ctx, user.Spec.UserName, user.Spec.RoleID, password, true); err != nil {
+		return false, fmt.Errorf("failed to create or update BMC account with new password: %w", err)
+	}
+	if err = r.patchUserStatus(ctx, user, bmcClient, metav1.Now()); err != nil {
+		return false, fmt.Errorf("failed to update User status after creating BMC account: %w", err)
+	}
+	return false, nil
 }
 
 // patchUserStatus looks up the BMC account matching the user's UserName and
@@ -229,6 +370,9 @@ func (r *BMCUserReconciler) patchUserStatus(ctx context.Context, user *baseboard
 			log.V(1).Info("BMC account already exists", "ID", account.ID)
 			userBase := user.DeepCopy()
 			user.Status.ID = account.ID
+			enabled := account.Enabled
+			user.Status.AccountEnabled = &enabled
+			user.Status.AccountLocked = account.Locked
 			if !lastRotation.IsZero() {
 				user.Status.LastRotation = &lastRotation
 			}
@@ -418,6 +562,49 @@ func (r *BMCUserReconciler) hasPeerRotationInFlight(ctx context.Context, user *b
 	return false, nil
 }
 
+// ensureNewBMCSecretForUser ensures a generated BMCSecret exists for user and
+// that Spec.BMCSecretRef points to it. On the first call it generates a fresh
+// password and creates the secret. On subsequent calls (retries where the
+// previous CreateOrUpdateAccount failed) it reuses the already-generated secret
+// owned by this user so that each reconcile cycle does not accumulate orphans.
+// When the existing Spec.BMCSecretRef already points at a secret owned by user,
+// that secret is reused only when its password is still valid for the BMC's
+// (now-known) manufacturer and policy (length and allowed character set);
+// otherwise a fresh one is generated. Revalidating on reuse lets a user recover
+// from a credential that was generated before the BMC manufacturer/policy was
+// known (wrong character set / over-length), which the immutable secret would
+// otherwise pin forever.
+func (r *BMCUserReconciler) ensureNewBMCSecretForUser(ctx context.Context, bmcClient bmc.BMC, user *baseboardv1alpha1.BMCUser, bmcObj *metalv1alpha1.BMC) error {
+	log := ctrl.LoggerFrom(ctx)
+
+	// If Spec.BMCSecretRef already names a secret owned by this user, it was
+	// generated in a prior reconcile. Reuse it only if its password still meets
+	// the BMC's reported length limits and the policy's allowed character set for
+	// this manufacturer; a secret generated before Manufacturer/policy was known
+	// may violate them and must be regenerated.
+	if user.Spec.BMCSecretRef != nil {
+		existing := &metalv1alpha1.BMCSecret{}
+		if err := r.Get(ctx, client.ObjectKey{Name: user.Spec.BMCSecretRef.Name}, existing); err == nil {
+			if metav1.IsControlledBy(existing, user) {
+				_, password, credErr := bmcutils.GetBMCCredentialsFromSecret(existing)
+				if credErr == nil {
+					if accountService, svcErr := bmcClient.GetAccountService(); svcErr == nil {
+						manufacturer := r.resolveManufacturer(ctx, bmcObj, bmcClient)
+						if valErr := utils.ValidatePasswordAgainstPolicy(password, accountService.MaxPasswordLength, accountService.MinPasswordLength, manufacturer, r.passwordPolicy(manufacturer)); valErr != nil {
+							log.Info("Previously generated BMCSecret is invalid for this BMC; regenerating", "BMCSecret", existing.Name, "reason", valErr.Error())
+							return r.ensureBMCSecretForUser(ctx, bmcClient, user, bmcObj)
+						}
+					}
+				}
+				log.V(1).Info("Reusing previously generated BMCSecret for re-onboard retry", "BMCSecret", existing.Name)
+				return nil
+			}
+		}
+	}
+
+	return r.ensureBMCSecretForUser(ctx, bmcClient, user, bmcObj)
+}
+
 // ensureBMCSecretForUser generates a password, creates a BMCSecret to hold the
 // credentials, and links it to the BMCUser via its BMCSecret reference when the
 // user does not yet have one.
@@ -432,7 +619,8 @@ func (r *BMCUserReconciler) ensureBMCSecretForUser(ctx context.Context, bmcClien
 	if fallback <= 0 {
 		fallback = 20
 	}
-	newPassword, err := utils.GenerateHTMLSafePassword(bmc.Manufacturer(bmcObj.Status.Manufacturer), accountService.MaxPasswordLength, accountService.MinPasswordLength, fallback)
+	manufacturer := r.resolveManufacturer(ctx, bmcObj, bmcClient)
+	newPassword, err := utils.GenerateHTMLSafePasswordWithPolicy(manufacturer, accountService.MaxPasswordLength, accountService.MinPasswordLength, fallback, r.passwordPolicy(manufacturer))
 	if err != nil {
 		return fmt.Errorf("failed to generate new password for BMC account %s: %w", user.Name, err)
 	}
@@ -478,7 +666,8 @@ func (r *BMCUserReconciler) handleUpdatedSecretRef(ctx context.Context, user *ba
 	if err != nil {
 		return fmt.Errorf("failed to get account service: %w", err)
 	}
-	if err := utils.ValidatePasswordLength(password, accountService.MaxPasswordLength, accountService.MinPasswordLength, bmc.Manufacturer(bmcObj.Status.Manufacturer)); err != nil {
+	manufacturer := r.resolveManufacturer(ctx, bmcObj, bmcClient)
+	if err := utils.ValidatePasswordLengthWithPolicy(password, accountService.MaxPasswordLength, accountService.MinPasswordLength, manufacturer, r.passwordPolicy(manufacturer)); err != nil {
 		log.Info("Updated password in referenced BMCSecret violates BMC length limits; not applying", "BMCSecret", bmcSecret.Name, "error", err.Error())
 		return r.setPasswordValidCondition(ctx, user, false, err.Error())
 	}
@@ -564,6 +753,35 @@ func (r *BMCUserReconciler) syncBMCSecretRefToBMC(ctx context.Context, user *bas
 	return nil
 }
 
+// resolveManufacturer returns the normalized BMC manufacturer used for
+// vendor-specific password handling. It prefers BMC.Status.Manufacturer when the
+// metal-operator BMC controller has already populated it, but during onboarding
+// that field is often still empty: the BMC controller can only discover the
+// manufacturer once it has a working credential in BMC.Spec.BMCSecretRef, which
+// is exactly what this bootstrap flow is in the middle of establishing
+// (chicken-and-egg). In that case we read the manufacturer directly from the live
+// bootstrap client's Redfish Manager — the same source the BMC controller uses —
+// so a vendor-correct character set and length rule are applied from the very
+// first generated credential. The value is normalized to the canonical
+// bmc.Manufacturer constant (e.g. "Dell" -> "Dell Inc.") so it matches the
+// generator's vendor config. An unresolved manufacturer is returned empty, which
+// leaves the generator on its generic default.
+func (r *BMCUserReconciler) resolveManufacturer(ctx context.Context, bmcObj *metalv1alpha1.BMC, bmcClient bmc.BMC) bmc.Manufacturer {
+	log := ctrl.LoggerFrom(ctx)
+	if bmcObj.Status.Manufacturer != "" {
+		return utils.NormalizeManufacturer(bmcObj.Status.Manufacturer)
+	}
+	manager, err := bmcClient.DiscoverManager(ctx)
+	if err != nil || manager == nil || manager.Manufacturer == "" {
+		if err != nil {
+			log.V(1).Info("Could not discover BMC manufacturer from live client; proceeding with generic defaults", "BMC", bmcObj.Name, "error", err.Error())
+		}
+		return utils.NormalizeManufacturer(bmcObj.Status.Manufacturer)
+	}
+	log.V(1).Info("Resolved BMC manufacturer from live client", "BMC", bmcObj.Name, "Manufacturer", manager.Manufacturer)
+	return utils.NormalizeManufacturer(manager.Manufacturer)
+}
+
 // getBMCClient builds an authenticated BMC client for the given BMC using the
 // reconciler's default protocol, certificate validation, and BMC options.
 func (r *BMCUserReconciler) getBMCClient(ctx context.Context, bmcObj *metalv1alpha1.BMC) (bmc.BMC, error) {
@@ -636,6 +854,22 @@ func (r *BMCUserReconciler) getBootstrapBMCClient(ctx context.Context, bmcObj *m
 		address, bmcObj.Spec.Protocol.Port, secret, r.BMCOptions, r.SkipCertValidation)
 }
 
+// updateEffectiveSecretOrRequeue calls updateEffectiveSecret and translates an
+// errBMCUnreachable result into a requeue, returning (result, true, nil).
+// Any other error is wrapped and returned as (zero, false, err). On success it
+// returns (zero, false, nil).
+func (r *BMCUserReconciler) updateEffectiveSecretOrRequeue(ctx context.Context, user *baseboardv1alpha1.BMCUser, bmcObj *metalv1alpha1.BMC) (ctrl.Result, bool, error) {
+	log := ctrl.LoggerFrom(ctx)
+	if err := r.updateEffectiveSecret(ctx, user, bmcObj); err != nil {
+		if errors.Is(err, errBMCUnreachable) {
+			log.V(1).Info("BMC unreachable during effective-secret check, requeueing", "retryAfter", r.bootstrapRetryDelay())
+			return ctrl.Result{RequeueAfter: r.bootstrapRetryDelay()}, true, nil
+		}
+		return ctrl.Result{}, false, fmt.Errorf("failed to update effective BMCSecret: %w", err)
+	}
+	return ctrl.Result{}, false, nil
+}
+
 // updateEffectiveSecret validates the credentials in the user's referenced
 // BMCSecret against the BMC and promotes it to the effective secret when it
 // works, so the status always points at credentials that authenticate.
@@ -653,6 +887,9 @@ func (r *BMCUserReconciler) updateEffectiveSecret(ctx context.Context, user *bas
 
 	invalidCredentials, err := r.bmcConnectionTest(ctx, secret, bmcObj)
 	if err != nil {
+		if errors.Is(err, errBMCUnreachable) {
+			return errBMCUnreachable
+		}
 		return fmt.Errorf("failed to test BMC connection with BMCSecret %s: %w", secret.Name, err)
 	}
 	if invalidCredentials {
@@ -676,6 +913,9 @@ func (r *BMCUserReconciler) updateEffectiveSecret(ctx context.Context, user *bas
 
 	invalidCredentials, err = r.bmcConnectionTest(ctx, effSecret, bmcObj)
 	if err != nil {
+		if errors.Is(err, errBMCUnreachable) {
+			return errBMCUnreachable
+		}
 		return fmt.Errorf("failed to test BMC connection with effectiveSecret %s: %w", effSecret.Name, err)
 	}
 	if invalidCredentials {
@@ -703,6 +943,11 @@ func (r *BMCUserReconciler) bmcConnectionTest(ctx context.Context, secret *metal
 				return true, nil
 			}
 		}
+		if netErr, ok := errors.AsType[net.Error](err); ok {
+			log := ctrl.LoggerFrom(ctx)
+			log.V(1).Info("Transient network error creating BMC client; will retry", "error", netErr.Error())
+			return false, errBMCUnreachable
+		}
 		return false, fmt.Errorf("failed to create BMC client: %w", err)
 	}
 	defer bmcClient.Logout()
@@ -711,6 +956,15 @@ func (r *BMCUserReconciler) bmcConnectionTest(ctx context.Context, secret *metal
 			var httpErr *schemas.Error
 			if errors.As(err, &httpErr) && (httpErr.HTTPReturnedStatusCode == 401 || httpErr.HTTPReturnedStatusCode == 403) {
 				return true, nil
+			}
+			// A TCP-level error (connection reset, refused, timeout) means the BMC is
+			// temporarily unreachable, not that the credentials are wrong. Treat it as
+			// transient so the caller's requeue-while-unproven logic retries rather than
+			// surfacing a hard reconciler error.
+			if netErr, ok := errors.AsType[net.Error](err); ok {
+				log := ctrl.LoggerFrom(ctx)
+				log.V(1).Info("Transient network error during BMC connection test; will retry", "error", netErr.Error())
+				return false, errBMCUnreachable
 			}
 			return false, fmt.Errorf("failed to verify BMC credentials: %w", err)
 		}
@@ -942,6 +1196,54 @@ func (r *BMCUserReconciler) pruneOldSecrets(ctx context.Context, user *baseboard
 	return errors.Join(errs...)
 }
 
+// updateReadyCondition sets the Ready condition, which is True only when:
+// the account exists on the BMC (ID set), credentials are valid (PasswordValid=True),
+// the account is enabled (AccountEnabled=true), and not locked (AccountLocked=false).
+func (r *BMCUserReconciler) updateReadyCondition(ctx context.Context, user *baseboardv1alpha1.BMCUser) error {
+	var reason, message string
+	ready := true
+
+	if user.Status.ID == "" {
+		ready = false
+		reason = reasonNotReady
+		message = "BMC account does not exist yet"
+	} else if user.Status.AccountEnabled != nil && !*user.Status.AccountEnabled {
+		ready = false
+		reason = reasonNotReady
+		message = "BMC account is disabled"
+	} else if user.Status.AccountLocked {
+		ready = false
+		reason = reasonNotReady
+		message = "BMC account is locked"
+	} else if c := apimeta.FindStatusCondition(user.Status.Conditions, conditionTypePasswordValid); c != nil && c.Status == metav1.ConditionFalse {
+		ready = false
+		reason = reasonNotReady
+		message = c.Message
+	}
+
+	cond := metav1.Condition{
+		Type:               conditionTypeReady,
+		ObservedGeneration: user.Generation,
+	}
+	if ready {
+		cond.Status = metav1.ConditionTrue
+		cond.Reason = reasonReady
+		cond.Message = "BMC account is active and credentials are valid"
+	} else {
+		cond.Status = metav1.ConditionFalse
+		cond.Reason = reason
+		cond.Message = message
+	}
+
+	userBase := user.DeepCopy()
+	if apimeta.SetStatusCondition(&user.Status.Conditions, cond) {
+		if err := r.Status().Patch(ctx, user, client.MergeFrom(userBase)); err != nil {
+			return fmt.Errorf("failed to patch Ready condition: %w", err)
+		}
+	}
+	return nil
+}
+
 // setPasswordValidCondition sets the PasswordValid condition on the BMCUser. message is
 // ignored when valid is true.
 func (r *BMCUserReconciler) setPasswordValidCondition(ctx context.Context, user *baseboardv1alpha1.BMCUser, valid bool, message string) error {
@@ -996,11 +1298,29 @@ func (r *BMCUserReconciler) updateCredentialsBootstrappedCondition(ctx context.C
 			ObservedGeneration: user.Generation,
 		}
 	} else {
+		// Distinguish "the account exists on the BMC but its credential was not
+		// accepted by the live-auth check" (LoginFailed) from the generic
+		// "not yet attempted / still in progress" pending state. LoginFailed only
+		// applies when login actually failed (no EffectiveBMCSecretRef) while the
+		// account exists (Status.ID set): the generated password was applied but
+		// bmcConnectionTest rejected it (HTTP 401/403, swallowed there). When an
+		// effective ref already exists, login succeeded and bootstrapped was only
+		// flipped false because factory-account handling is still pending — that is
+		// not a login failure, so keep the generic pending reason.
+		reason := reasonCredentialsPending
+		message := "Waiting for credential bootstrap to complete"
+		if user.Status.ID != "" && user.Status.EffectiveBMCSecretRef == nil {
+			reason = reasonLoginFailed
+			message = "BMC account exists but its generated credential was rejected (login failed); retrying"
+			if user.Spec.BMCSecretRef != nil {
+				message = fmt.Sprintf("BMC account exists but credential in BMCSecret %q was rejected (login failed); retrying", user.Spec.BMCSecretRef.Name)
+			}
+		}
 		cond = metav1.Condition{
 			Type:               conditionTypeCredentialsBootstrapped,
 			Status:             metav1.ConditionFalse,
-			Reason:             reasonCredentialsPending,
-			Message:            "Waiting for credential bootstrap to complete",
+			Reason:             reason,
+			Message:            message,
 			ObservedGeneration: user.Generation,
 		}
 	}
@@ -1097,7 +1417,9 @@ func (r *BMCUserReconciler) ensureTTLExpiry(ctx context.Context, user *baseboard
 	if !alreadyExpired {
 		// First time we see TTL elapsed: trigger the credential rotation.
 		if err := r.ensureTTLExpiryRotation(ctx, user); err != nil {
-			return ctrl.Result{}, fmt.Errorf("failed to ensure TTLExpiry rotation: %w", err)
+			// Return with a requeue so the account is re-disabled on the next attempt
+			// rather than leaving it enabled until an incidental watch event fires.
+			return ctrl.Result{RequeueAfter: 30 * time.Second}, fmt.Errorf("failed to ensure TTLExpiry rotation: %w", err)
 		}
 	}
 

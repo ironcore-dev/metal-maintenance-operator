@@ -2,6 +2,7 @@
 
 ## Packages
 - [baseboard.metal.ironcore.dev/v1alpha1](#baseboardmetalironcoredevv1alpha1)
+- [discovery.metal.ironcore.dev/v1alpha1](#discoverymetalironcoredevv1alpha1)
 - [maintenance.metal.ironcore.dev/v1alpha1](#maintenancemetalironcoredevv1alpha1)
 - [readiness.metal.ironcore.dev/v1alpha1](#readinessmetalironcoredevv1alpha1)
 - [system.metal.ironcore.dev/v1alpha1](#systemmetalironcoredevv1alpha1)
@@ -60,6 +61,45 @@ _Appears in:_
 | `etag` _string_ | ETag is the drift-detection token captured after the last successful apply.<br />Either a real ETag returned by the BMC (e.g. W/"20B77DA6") or a SHA-256<br />hash of the GET response body prefixed with "hash:sha256:" for BMCs that<br />do not return ETag headers. |  |  |
 | `valueHash` _string_ | ValueHash is the keyed HMAC-SHA256 fingerprint of the effective (resolved) value<br />at apply time. Used to detect desired-state changes from ConfigMap/Secret rotation<br />independent of BMC-side drift. |  |  |
 | `applyMethod` _string_ | ApplyMethod is the HTTP method used to apply the value (e.g. "POST" or "PATCH").<br />Values applied via POST create a (possibly ephemeral) resource whose URI cannot be<br />used for ETag-based drift detection. These keys are not read back from the BMC;<br />they are re-applied only when the desired value fingerprint (ValueHash) changes. |  |  |
+
+
+#### BMCSettingsFlowState
+
+_Underlying type:_ _string_
+
+BMCSettingsFlowState describes the state of a single settings-flow priority step.
+
+
+
+_Appears in:_
+- [BMCSettingsFlowStatus](#bmcsettingsflowstatus)
+
+| Field | Description |
+| --- | --- |
+| `Pending` | BMCSettingsFlowStatePending specifies that the settings update for this priority is pending.<br /> |
+| `InProgress` | BMCSettingsFlowStateInProgress specifies that the settings update for this priority is in progress.<br /> |
+| `Applied` | BMCSettingsFlowStateApplied specifies that the settings for this priority have been applied.<br /> |
+| `Failed` | BMCSettingsFlowStateFailed specifies that the settings update for this priority has failed.<br /> |
+
+
+#### BMCSettingsFlowStatus
+
+
+
+BMCSettingsFlowStatus describes the per-priority-step reconciliation state.
+
+
+
+_Appears in:_
+- [BMCSettingsStatus](#bmcsettingsstatus)
+
+| Field | Description | Default | Validation |
+| --- | --- | --- | --- |
+| `priority` _integer_ | Priority identifies the settings priority from the spec. |  |  |
+| `name` _string_ | Name identifies the flow step from the spec. |  |  |
+| `flowState` _[BMCSettingsFlowState](#bmcsettingsflowstate)_ | State is the current reconciliation state of this flow step. |  |  |
+| `conditions` _[Condition](https://kubernetes.io/docs/reference/generated/kubernetes-api/v1.35/#condition-v1-meta) array_ | Conditions represents the latest observations of this flow step's progress. |  |  |
+| `lastAppliedTime` _[Time](https://kubernetes.io/docs/reference/generated/kubernetes-api/v1.35/#time-v1-meta)_ | LastAppliedTime is the timestamp when this flow step was last successfully applied. |  |  |
 
 
 #### BMCSettingsSet
@@ -133,7 +173,7 @@ _Appears in:_
 | Field | Description | Default | Validation |
 | --- | --- | --- | --- |
 | `version` _string_ | Version specifies the software version (e.g. BIOS, BMC) these settings apply to. |  |  |
-| `settingsFlow` _[SettingsFlowItem](#settingsflowitem) array_ | SettingsFlow contains the settings sequence to apply in the given order. |  |  |
+| `settingsFlow` _[SettingsFlowItem](#settingsflowitem) array_ | SettingsFlow contains the settings sequence to apply in the given order. |  | MaxItems: 64 <br /> |
 | `retryPolicy` _[RetryPolicy](#retrypolicy)_ | RetryPolicy defines the retry behavior for automatic retries on transient failures. |  |  |
 | `variables` _[Variable](#variable) array_ | Variables is a list of variables that can be used in the settings for templating. |  | MaxItems: 64 <br /> |
 | `serverMaintenancePolicy` _[ServerMaintenancePolicy](#servermaintenancepolicy)_ | ServerMaintenancePolicy is a maintenance policy to be applied on the server. |  |  |
@@ -180,6 +220,7 @@ _Appears in:_
 | `failedAttempts` _integer_ | FailedAttempts is the number of automatic retry attempts made after failure. |  |  |
 | `observedGeneration` _integer_ | ObservedGeneration is the most recent generation observed by the controller. |  |  |
 | `appliedETags` _object (keys:string, values:[BMCSettingsApplyResultEntry](#bmcsettingsapplyresultentry))_ | AppliedETags stores the URI, ETag, and value hash from the last successful<br />apply for each settings key. Used for ETag-based drift detection during<br />verification to avoid unnecessary re-applies and to reliably detect<br />write-only field drift (e.g. passwords) and POST-created resource drift<br />(e.g. certificates). |  |  |
+| `flowState` _[BMCSettingsFlowStatus](#bmcsettingsflowstatus) array_ | FlowState tracks the per-priority-step reconciliation state for settingsFlow items.<br />Each entry corresponds to one priority level in spec.settingsFlow. |  |  |
 | `conditions` _[Condition](https://kubernetes.io/docs/reference/generated/kubernetes-api/v1.35/#condition-v1-meta) array_ | Conditions represents the latest available observations of the BMC Settings Resource state. |  |  |
 
 
@@ -198,7 +239,7 @@ _Appears in:_
 | Field | Description | Default | Validation |
 | --- | --- | --- | --- |
 | `version` _string_ | Version specifies the software version (e.g. BIOS, BMC) these settings apply to. |  |  |
-| `settingsFlow` _[SettingsFlowItem](#settingsflowitem) array_ | SettingsFlow contains the settings sequence to apply in the given order. |  |  |
+| `settingsFlow` _[SettingsFlowItem](#settingsflowitem) array_ | SettingsFlow contains the settings sequence to apply in the given order. |  | MaxItems: 64 <br /> |
 | `retryPolicy` _[RetryPolicy](#retrypolicy)_ | RetryPolicy defines the retry behavior for automatic retries on transient failures. |  |  |
 | `variables` _[Variable](#variable) array_ | Variables is a list of variables that can be used in the settings for templating. |  | MaxItems: 64 <br /> |
 | `serverMaintenancePolicy` _[ServerMaintenancePolicy](#servermaintenancepolicy)_ | ServerMaintenancePolicy is a maintenance policy to be applied on the server. |  |  |
@@ -429,6 +470,8 @@ _Appears in:_
 | `passwordExpiration` _[Time](https://kubernetes.io/docs/reference/generated/kubernetes-api/v1.35/#time-v1-meta)_ | PasswordExpiration is the timestamp when the password will expire. |  |  |
 | `expiresAt` _[Time](https://kubernetes.io/docs/reference/generated/kubernetes-api/v1.35/#time-v1-meta)_ | ExpiresAt is the computed effective TTL expiry for this user.<br />Populated from spec.expiresAt when set, otherwise from creationTimestamp + spec.ttl.<br />Nil when no TTL is configured. |  |  |
 | `id` _string_ | ID is the identifier of the user in the BMC system. |  |  |
+| `accountEnabled` _boolean_ | AccountEnabled reflects whether the BMC account is enabled on the hardware.<br />Nil means the state has not been observed yet. |  |  |
+| `accountLocked` _boolean_ | AccountLocked reflects whether the BMC has locked the account (e.g. after<br />repeated authentication failures). |  |  |
 | `conditions` _[Condition](https://kubernetes.io/docs/reference/generated/kubernetes-api/v1.35/#condition-v1-meta) array_ | Conditions reflects the current state of the BMCUser. |  |  |
 | `factoryAccountHandled` _boolean_ | FactoryAccountHandled records whether the factory account on this user's BMC has been<br />successfully handled (e.g. rotated) after bootstrap. Set by the BMCUserSet controller<br />once the FactoryBootstrap rotation succeeds. |  |  |
 
@@ -650,7 +693,7 @@ _Appears in:_
 
 | Field | Description | Default | Validation |
 | --- | --- | --- | --- |
-| `action` _[FactoryAccountAction](#factoryaccountaction)_ | Action specifies what to do with the factory account.<br />Only Rotate is supported at this time. | Rotate | Enum: [Rotate] <br /> |
+| `action` _[FactoryAccountAction](#factoryaccountaction)_ | Action specifies what to do with the factory account once both operator accounts are proven.<br />Rotate changes the password (risky if interrupted; opt-in only). Disable sets Enabled=false on<br />the BMC and, when RetainCredential is true (the default), stores a new random password in a<br />break-glass BMCSecret before disabling (idempotent, reversible, recommended for production).<br />None leaves the account untouched.<br />Defaults to Disable. | Disable | Enum: [Rotate Disable None] <br /> |
 | `userNames` _string array_ | UserNames is an explicit list of factory account usernames to act on.<br />When empty, the username is read from the BMCSecret referenced by<br />BMCUser.Status.BootstrapSecretRef (the credential the BMC shipped with). |  |  |
 | `retainCredential` _boolean_ | RetainCredential keeps the rotated password as an immutable BMCSecret<br />labelled baseboard.metal.ironcore.dev/credential-role=break-glass.<br />The secret is owned by the active OperatorAdmin BMCUser.<br />Defaults to true. | true |  |
 | `ignoreVendors` _string array_ | IgnoreVendors lists manufacturers (case-insensitive, matched against<br />BMC.Status.Manufacturer) for which factory account handling is skipped. |  |  |
@@ -663,14 +706,16 @@ _Underlying type:_ _string_
 FactoryAccountAction specifies what to do with the factory/default BMC account after bootstrap.
 
 _Validation:_
-- Enum: [Rotate]
+- Enum: [Rotate Disable None]
 
 _Appears in:_
 - [FactoryAccount](#factoryaccount)
 
 | Field | Description |
 | --- | --- |
-| `Rotate` | FactoryAccountActionRotate changes the factory account's password to a new random one.<br />Disable and Delete require a SetAccountPassword/DisableAccount extension to the bmc.BMC<br />interface in metal-operator and are planned for a future release.<br /> |
+| `Rotate` | FactoryAccountActionRotate changes the factory account's password to a new random one.<br />The original password is retained as a break-glass BMCSecret when RetainCredential is true.<br />Use with caution: if the rotation is interrupted, the factory account may be left in an<br />inconsistent state. Prefer Disable for production environments.<br /> |
+| `Disable` | FactoryAccountActionDisable disables the factory account on the BMC via Redfish<br />(sets Enabled=false). The account remains on the BMC but cannot be used to log in.<br />When RetainCredential is true (the default), a new random password is generated and<br />stored in a break-glass BMCSecret before the account is disabled, so the credential<br />is available for emergency re-enable. This is the safest option: it is idempotent,<br />reversible, and does not permanently remove the account.<br /> |
+| `None` | FactoryAccountActionNone leaves the factory account completely untouched.<br />Use when the factory account is managed externally or should not be modified.<br /> |
 
 
 #### RotationStrategy
@@ -720,6 +765,304 @@ _Appears in:_
 | --- | --- |
 | `Conservative` | WriteOnlyDriftPolicyConservative (default) — if the desired value<br />fingerprint has not changed since the last apply, do not re-apply the<br />write-only key even when the ETag has changed.<br /> |
 | `Strict` | WriteOnlyDriftPolicyStrict — re-apply write-only keys whenever the ETag<br />changes (external write detected), regardless of the desired value<br />fingerprint. No-op when the ETag is unchanged.<br /> |
+
+
+
+## discovery.metal.ironcore.dev/v1alpha1
+
+Package v1alpha1 contains API Schema definitions for the discovery.metal.ironcore.dev v1alpha1 API group.
+
+### Resource Types
+- [Metadata](#metadata)
+
+
+
+#### BIOSInformation
+
+
+
+BIOSInformation holds DMI BIOS information.
+
+
+
+_Appears in:_
+- [DMI](#dmi)
+
+| Field | Description | Default | Validation |
+| --- | --- | --- | --- |
+| `vendor` _string_ |  |  |  |
+| `version` _string_ |  |  |  |
+| `date` _string_ |  |  |  |
+
+
+#### BlockDevice
+
+
+
+BlockDevice describes a discovered block device.
+
+
+
+_Appears in:_
+- [Metadata](#metadata)
+
+| Field | Description | Default | Validation |
+| --- | --- | --- | --- |
+| `path` _string_ |  |  |  |
+| `name` _string_ |  |  |  |
+| `rotational` _boolean_ |  |  |  |
+| `removable` _boolean_ |  |  |  |
+| `readOnly` _boolean_ |  |  |  |
+| `vendor` _string_ |  |  |  |
+| `model` _string_ |  |  |  |
+| `serial` _string_ |  |  |  |
+| `wwid` _string_ |  |  |  |
+| `physicalBlockSize` _integer_ |  |  |  |
+| `logicalBlockSize` _integer_ |  |  |  |
+| `hWSectorSize` _integer_ |  |  |  |
+| `sizeBytes` _integer_ |  |  |  |
+| `numaNodeID` _integer_ |  |  |  |
+
+
+#### BoardInformation
+
+
+
+BoardInformation holds DMI baseboard information.
+
+
+
+_Appears in:_
+- [DMI](#dmi)
+
+| Field | Description | Default | Validation |
+| --- | --- | --- | --- |
+| `manufacturer` _string_ |  |  |  |
+| `product` _string_ |  |  |  |
+| `version` _string_ |  |  |  |
+| `serialNumber` _string_ |  |  |  |
+| `assetTag` _string_ |  |  |  |
+
+
+#### CPUInfo
+
+
+
+CPUInfo holds information about a single CPU.
+
+
+
+_Appears in:_
+- [Metadata](#metadata)
+
+| Field | Description | Default | Validation |
+| --- | --- | --- | --- |
+| `id` _integer_ |  |  |  |
+| `totalCores` _integer_ |  |  |  |
+| `totalHardwareThreads` _integer_ |  |  |  |
+| `vendor` _string_ |  |  |  |
+| `model` _string_ |  |  |  |
+| `capabilities` _string array_ |  |  |  |
+
+
+#### DMI
+
+
+
+DMI holds DMI/SMBIOS information of a system.
+
+
+
+_Appears in:_
+- [Metadata](#metadata)
+
+| Field | Description | Default | Validation |
+| --- | --- | --- | --- |
+| `biosInformation` _[BIOSInformation](#biosinformation)_ |  |  |  |
+| `systemInformation` _[SystemInformation](#systeminformation)_ |  |  |  |
+| `boardInformation` _[BoardInformation](#boardinformation)_ |  |  |  |
+
+
+#### LLDPInterface
+
+
+
+LLDPInterface holds LLDP information of a single interface.
+
+
+
+_Appears in:_
+- [Metadata](#metadata)
+
+| Field | Description | Default | Validation |
+| --- | --- | --- | --- |
+| `name` _string_ |  |  |  |
+| `neighbors` _[LLDPNeighbor](#lldpneighbor) array_ |  |  |  |
+
+
+#### LLDPNeighbor
+
+
+
+LLDPNeighbor describes a single LLDP neighbor.
+
+
+
+_Appears in:_
+- [LLDPInterface](#lldpinterface)
+
+| Field | Description | Default | Validation |
+| --- | --- | --- | --- |
+| `chassisId` _string_ |  |  |  |
+| `portId` _string_ |  |  |  |
+| `portDescription` _string_ |  |  |  |
+| `systemName` _string_ |  |  |  |
+| `systemDescription` _string_ |  |  |  |
+| `mgmtIp` _string_ |  |  |  |
+| `capabilities` _string array_ |  |  |  |
+| `vlanId` _string_ |  |  |  |
+
+
+#### MemoryDevice
+
+
+
+MemoryDevice describes a discovered memory device.
+
+
+
+_Appears in:_
+- [Metadata](#metadata)
+
+| Field | Description | Default | Validation |
+| --- | --- | --- | --- |
+| `size` _integer_ | SizeBytes is the memory device size in bytes. |  |  |
+| `deviceSet` _string_ |  |  |  |
+| `deviceLocator` _string_ |  |  |  |
+| `bankLocator` _string_ |  |  |  |
+| `memoryType` _string_ |  |  |  |
+| `speed` _string_ |  |  |  |
+| `vendor` _string_ |  |  |  |
+| `serialNumber` _string_ |  |  |  |
+| `assetTag` _string_ |  |  |  |
+| `partNumber` _string_ |  |  |  |
+| `configuredMemorySpeed` _string_ |  |  |  |
+| `minimumVoltage` _string_ |  |  |  |
+| `maximumVoltage` _string_ |  |  |  |
+| `configuredVoltage` _string_ |  |  |  |
+
+
+#### Metadata
+
+
+
+Metadata is a pure data object holding the hardware inventory discovered
+during the discovery boot of a Server. By convention a Metadata object is
+named exactly like the Server it describes.
+The payload fields mirror what the metalprobe agent posts to the registry.
+
+
+
+
+
+| Field | Description | Default | Validation |
+| --- | --- | --- | --- |
+| `apiVersion` _string_ | `discovery.metal.ironcore.dev/v1alpha1` | | |
+| `kind` _string_ | `Metadata` | | |
+| `metadata` _[ObjectMeta](https://kubernetes.io/docs/reference/generated/kubernetes-api/v1.35/#objectmeta-v1-meta)_ | Refer to Kubernetes API documentation for fields of `metadata`. |  |  |
+| `timestamp` _[Time](https://kubernetes.io/docs/reference/generated/kubernetes-api/v1.35/#time-v1-meta)_ | Timestamp is when the discovery data has been collected. |  |  |
+| `systemInfo` _[DMI](#dmi)_ | SystemInfo holds DMI/SMBIOS information about the system. |  |  |
+| `cpu` _[CPUInfo](#cpuinfo) array_ | CPU holds the discovered CPU information. |  |  |
+| `networkInterfaces` _[NetworkInterface](#networkinterface) array_ | NetworkInterfaces holds the discovered network interfaces. |  |  |
+| `lldp` _[LLDPInterface](#lldpinterface) array_ | LLDP holds the discovered LLDP interface information. |  |  |
+| `storage` _[BlockDevice](#blockdevice) array_ | Storage holds the discovered block devices. |  |  |
+| `memory` _[MemoryDevice](#memorydevice) array_ | Memory holds the discovered memory devices. |  |  |
+| `nics` _[NIC](#nic) array_ | NICs holds the discovered NIC details. |  |  |
+| `pciDevices` _[PCIDevice](#pcidevice) array_ | PCIDevices holds the discovered PCI devices. |  |  |
+
+
+#### NIC
+
+
+
+NIC describes a discovered network interface card.
+
+
+
+_Appears in:_
+- [Metadata](#metadata)
+
+| Field | Description | Default | Validation |
+| --- | --- | --- | --- |
+| `name` _string_ |  |  |  |
+| `mac` _string_ |  |  |  |
+| `pciAddress` _string_ |  |  |  |
+| `speed` _string_ |  |  |  |
+| `linkModes` _string array_ |  |  |  |
+| `supportedPorts` _string array_ |  |  |  |
+| `firmwareVersion` _string_ |  |  |  |
+
+
+#### NetworkInterface
+
+
+
+NetworkInterface describes a discovered network interface.
+
+
+
+_Appears in:_
+- [Metadata](#metadata)
+
+| Field | Description | Default | Validation |
+| --- | --- | --- | --- |
+| `name` _string_ | Name is the name of the network interface. |  |  |
+| `ipAddresses` _string array_ | IPAddresses is the list of IP addresses assigned to the interface. |  |  |
+| `macAddress` _string_ | MACAddress is the MAC address of the network interface. |  |  |
+| `carrierStatus` _string_ | CarrierStatus is the operational carrier status of the interface. |  |  |
+
+
+#### PCIDevice
+
+
+
+PCIDevice describes a discovered PCI device.
+
+
+
+_Appears in:_
+- [Metadata](#metadata)
+
+| Field | Description | Default | Validation |
+| --- | --- | --- | --- |
+| `address` _string_ |  |  |  |
+| `vendor` _string_ |  |  |  |
+| `vendorID` _string_ |  |  |  |
+| `product` _string_ |  |  |  |
+| `productID` _string_ |  |  |  |
+| `numaNodeID` _integer_ |  |  |  |
+
+
+#### SystemInformation
+
+
+
+SystemInformation holds DMI system information.
+
+
+
+_Appears in:_
+- [DMI](#dmi)
+
+| Field | Description | Default | Validation |
+| --- | --- | --- | --- |
+| `manufacturer` _string_ |  |  |  |
+| `productName` _string_ |  |  |  |
+| `version` _string_ |  |  |  |
+| `serialNumber` _string_ |  |  |  |
+| `uuid` _string_ |  |  |  |
+| `skuNumber` _string_ |  |  |  |
+| `family` _string_ |  |  |  |
 
 
 
@@ -1109,7 +1452,7 @@ _Appears in:_
 | Field | Description | Default | Validation |
 | --- | --- | --- | --- |
 | `version` _string_ | Version specifies the software version (e.g. BIOS, BMC) these settings apply to. |  |  |
-| `settingsFlow` _[SettingsFlowItem](#settingsflowitem) array_ | SettingsFlow contains the settings sequence to apply in the given order. |  |  |
+| `settingsFlow` _[SettingsFlowItem](#settingsflowitem) array_ | SettingsFlow contains the settings sequence to apply in the given order. |  | MaxItems: 64 <br /> |
 | `retryPolicy` _[RetryPolicy](#retrypolicy)_ | RetryPolicy defines the retry behavior for automatic retries on transient failures. |  |  |
 | `variables` _[Variable](#variable) array_ | Variables is a list of variables that can be used in the settings for templating. |  | MaxItems: 64 <br /> |
 | `serverMaintenancePolicy` _[ServerMaintenancePolicy](#servermaintenancepolicy)_ | ServerMaintenancePolicy is a maintenance policy to be applied on the server. |  |  |
@@ -1174,7 +1517,7 @@ _Appears in:_
 | Field | Description | Default | Validation |
 | --- | --- | --- | --- |
 | `version` _string_ | Version specifies the software version (e.g. BIOS, BMC) these settings apply to. |  |  |
-| `settingsFlow` _[SettingsFlowItem](#settingsflowitem) array_ | SettingsFlow contains the settings sequence to apply in the given order. |  |  |
+| `settingsFlow` _[SettingsFlowItem](#settingsflowitem) array_ | SettingsFlow contains the settings sequence to apply in the given order. |  | MaxItems: 64 <br /> |
 | `retryPolicy` _[RetryPolicy](#retrypolicy)_ | RetryPolicy defines the retry behavior for automatic retries on transient failures. |  |  |
 | `variables` _[Variable](#variable) array_ | Variables is a list of variables that can be used in the settings for templating. |  | MaxItems: 64 <br /> |
 | `serverMaintenancePolicy` _[ServerMaintenancePolicy](#servermaintenancepolicy)_ | ServerMaintenancePolicy is a maintenance policy to be applied on the server. |  |  |
@@ -1564,6 +1907,8 @@ _Appears in:_
 | `dellRepository` _[DellFirmwareRepository](#dellfirmwarerepository)_ | DellRepository describes the network share hosting the Dell update repository/catalog. |  |  |
 | `serverMaintenancePolicy` _[ServerMaintenancePolicy](#servermaintenancepolicy)_ | ServerMaintenancePolicy is a maintenance policy to be enforced on the server. |  |  |
 | `retryPolicy` _[RetryPolicy](#retrypolicy)_ | RetryPolicy defines the retry behavior for automatic retries on transient failures. |  |  |
+| `readinessGates` _ConditionRequirement array_ | ReadinessGates is a list of Server conditions that must be satisfied before the<br />controller starts applying this resource. Semantics mirror Kubernetes<br />Pod.Spec.ReadinessGates: every listed condition type must be present on the related<br />Server(s) with the required status. |  |  |
+| `completionConditionType` _string_ | CompletionConditionType, if set, is the condition Type patched (status True) onto the<br />related Server(s) once this resource reaches its terminal success state. Downstream<br />resources can reference this Type in their own ReadinessGates to build a manual<br />sequence across resources.<br />Immutable once set: it can be patched from empty to a value, but not changed or cleared<br />afterwards. |  | MaxLength: 316 <br />Pattern: `^([a-z0-9]([-a-z0-9]*[a-z0-9])?(\.[a-z0-9]([-a-z0-9]*[a-z0-9])?)*/)?(([A-Za-z0-9][-A-Za-z0-9_.]*)?[A-Za-z0-9])$` <br /> |
 | `progressDeadlineSeconds` _integer_ | ProgressDeadlineSeconds is the maximum time in seconds to wait without observable forward<br />progress before the update is marked Failed. Defaults to 3600 (1 hour). | 3600 |  |
 | `ttlSecondsAfterFinished` _integer_ | TTLSecondsAfterFinished, if set, causes the FirmwareUpdate to be deleted that many seconds<br />after it reaches Completed state. Failed objects are retained for operator inspection.<br />When set via a FirmwareUpdateSet's firmwareUpdateTemplate, this value is not propagated to<br />the owned FirmwareUpdate children themselves (they are never auto-deleted individually);<br />instead the FirmwareUpdateSet reads it directly from its own template to delete itself once<br />all of its owned FirmwareUpdates have reached Completed. |  |  |
 | `serverRef` _[LocalObjectReference](https://kubernetes.io/docs/reference/generated/kubernetes-api/v1.35/#localobjectreference-v1-core)_ | ServerRef is a reference to a specific server to apply the firmware update on. |  |  |
@@ -1628,6 +1973,8 @@ _Appears in:_
 | `dellRepository` _[DellFirmwareRepository](#dellfirmwarerepository)_ | DellRepository describes the network share hosting the Dell update repository/catalog. |  |  |
 | `serverMaintenancePolicy` _[ServerMaintenancePolicy](#servermaintenancepolicy)_ | ServerMaintenancePolicy is a maintenance policy to be enforced on the server. |  |  |
 | `retryPolicy` _[RetryPolicy](#retrypolicy)_ | RetryPolicy defines the retry behavior for automatic retries on transient failures. |  |  |
+| `readinessGates` _ConditionRequirement array_ | ReadinessGates is a list of Server conditions that must be satisfied before the<br />controller starts applying this resource. Semantics mirror Kubernetes<br />Pod.Spec.ReadinessGates: every listed condition type must be present on the related<br />Server(s) with the required status. |  |  |
+| `completionConditionType` _string_ | CompletionConditionType, if set, is the condition Type patched (status True) onto the<br />related Server(s) once this resource reaches its terminal success state. Downstream<br />resources can reference this Type in their own ReadinessGates to build a manual<br />sequence across resources.<br />Immutable once set: it can be patched from empty to a value, but not changed or cleared<br />afterwards. |  | MaxLength: 316 <br />Pattern: `^([a-z0-9]([-a-z0-9]*[a-z0-9])?(\.[a-z0-9]([-a-z0-9]*[a-z0-9])?)*/)?(([A-Za-z0-9][-A-Za-z0-9_.]*)?[A-Za-z0-9])$` <br /> |
 | `progressDeadlineSeconds` _integer_ | ProgressDeadlineSeconds is the maximum time in seconds to wait without observable forward<br />progress before the update is marked Failed. Defaults to 3600 (1 hour). | 3600 |  |
 | `ttlSecondsAfterFinished` _integer_ | TTLSecondsAfterFinished, if set, causes the FirmwareUpdate to be deleted that many seconds<br />after it reaches Completed state. Failed objects are retained for operator inspection.<br />When set via a FirmwareUpdateSet's firmwareUpdateTemplate, this value is not propagated to<br />the owned FirmwareUpdate children themselves (they are never auto-deleted individually);<br />instead the FirmwareUpdateSet reads it directly from its own template to delete itself once<br />all of its owned FirmwareUpdates have reached Completed. |  |  |
 

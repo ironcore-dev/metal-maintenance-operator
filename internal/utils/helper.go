@@ -1,4 +1,4 @@
-// SPDX-FileCopyrightText: SAP SE or an SAP affiliate company and IronCore contributors
+// SPDX-FileCopyrightText: Contributors to the IronCore project
 // SPDX-License-Identifier: Apache-2.0
 
 // Package utils provides shared helper functions for baseboard and system controllers.
@@ -7,11 +7,13 @@
 package utils
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
 	"hash/fnv"
 	"maps"
+	"net/http"
 	"reflect"
 	"slices"
 	"strings"
@@ -50,6 +52,49 @@ type BMCTaskFetchFailedError struct {
 
 func (e BMCTaskFetchFailedError) Error() string {
 	return e.Err.Error()
+}
+
+// NotFound reports whether the BMC does not know the task: no task URI was recorded, or the BMC
+// answered 404 for it. Other failures, such as an unreachable BMC, are not "not found".
+func (e BMCTaskFetchFailedError) NotFound() bool {
+	if e.TaskURI == "" {
+		return true
+	}
+	var redfishErr *schemas.Error
+	return errors.As(e.Err, &redfishErr) && redfishErr.HTTPReturnedStatusCode == http.StatusNotFound
+}
+
+// NotFoundMessage describes a task that cannot be found, for the UpgradeTaskNotFound condition.
+func (e BMCTaskFetchFailedError) NotFoundMessage() string {
+	if e.TaskURI == "" {
+		return "No upgrade task is recorded in status.upgradeTask"
+	}
+	return fmt.Sprintf("BMC could not find upgrade task %s: %v", e.TaskURI, e.Err)
+}
+
+// SetUpgradeTaskNotFound sets constants.ConditionUpgradeTaskNotFound on conds and reports whether
+// conds changed. notFound=true sets it True. notFound=false only updates a condition that is
+// already True, to False with the given reason, so healthy upgrades never gain the condition.
+func SetUpgradeTaskNotFound(acc *conditionutils.Accessor, conds *[]metav1.Condition, notFound bool, reason, message string) (bool, error) {
+	existing := apimeta.FindStatusCondition(*conds, constants.ConditionUpgradeTaskNotFound)
+	status := metav1.ConditionTrue
+	if !notFound {
+		if existing == nil || existing.Status != metav1.ConditionTrue {
+			return false, nil
+		}
+		status = metav1.ConditionFalse
+	}
+	if existing != nil && existing.Status == status && existing.Reason == reason && existing.Message == message {
+		return false, nil
+	}
+	if err := acc.UpdateSlice(conds, constants.ConditionUpgradeTaskNotFound,
+		conditionutils.UpdateStatus(status),
+		conditionutils.UpdateReason(reason),
+		conditionutils.UpdateMessage(message),
+	); err != nil {
+		return false, fmt.Errorf("failed to update %s condition: %w", constants.ConditionUpgradeTaskNotFound, err)
+	}
+	return true, nil
 }
 
 // MultiErrorTracker wraps multiple errors with an identifier.
@@ -943,6 +988,23 @@ func GetImageCredentialsForSecretRef(ctx context.Context, c client.Client, secre
 
 // --- Variable resolution helpers ---
 
+// getVariableSource fetches a Secret or ConfigMap that a variable refers to, and refuses it unless
+// it is labelled as a variable source. BMCSettings is cluster-scoped and the operator can read
+// objects in any namespace its cache covers, so the reference alone must never grant access. A
+// missing object and an unlabelled one return the same error so the reference cannot be used to
+// probe for objects.
+func getVariableSource(ctx context.Context, c client.Client, kind, namespace, name string, obj client.Object) error {
+	err := c.Get(ctx, client.ObjectKey{Name: name, Namespace: namespace}, obj)
+	if err != nil && !apierrors.IsNotFound(err) {
+		return fmt.Errorf("failed to get %s %s/%s: %w", kind, namespace, name, err)
+	}
+	if err != nil || obj.GetLabels()[constants.VariableSourceLabel] != constants.VariableSourceLabelValue {
+		return fmt.Errorf("%s %s/%s not found or not labelled %s=%s",
+			kind, namespace, name, constants.VariableSourceLabel, constants.VariableSourceLabelValue)
+	}
+	return nil
+}
+
 // ResolveVariables resolves the Variables list into a flat key→value map.
 func ResolveVariables(
 	ctx context.Context,
@@ -964,12 +1026,23 @@ func ResolveVariables(
 // MergeSettingsFlow merges all SettingsFlow items into a single flat settings map.
 // It does not consider the item Priority; if the same setting key is present in
 // multiple items, the value from the later item in the list wins.
+// Used for drift detection where only the final desired state matters.
 func MergeSettingsFlow(flow []api.SettingsFlowItem) map[string]string {
 	merged := make(map[string]string)
 	for _, item := range flow {
 		maps.Copy(merged, item.Settings)
 	}
 	return merged
+}
+
+// SortedSettingsFlowGroups returns the settingsFlow items sorted by ascending priority.
+// Items with the same priority are kept in their original relative order.
+func SortedSettingsFlowGroups(flow []api.SettingsFlowItem) []api.SettingsFlowItem {
+	sorted := append([]api.SettingsFlowItem{}, flow...)
+	slices.SortStableFunc(sorted, func(a, b api.SettingsFlowItem) int {
+		return cmp.Compare(a.Priority, b.Priority)
+	})
+	return sorted
 }
 
 // ApplyVariables substitutes $(KEY) placeholders in settings map keys and values.
@@ -1035,8 +1108,8 @@ func resolveVariable(
 		namespace := SubstituteVars(ref.Namespace, resolved)
 		key := SubstituteVars(ref.Key, resolved)
 		secret := &corev1.Secret{}
-		if err := c.Get(ctx, client.ObjectKey{Name: name, Namespace: namespace}, secret); err != nil {
-			return "", fmt.Errorf("failed to get secret %s/%s: %w", namespace, name, err)
+		if err := getVariableSource(ctx, c, "secret", namespace, name, secret); err != nil {
+			return "", err
 		}
 		val, ok := secret.Data[key]
 		if !ok {
@@ -1049,8 +1122,8 @@ func resolveVariable(
 		namespace := SubstituteVars(ref.Namespace, resolved)
 		key := SubstituteVars(ref.Key, resolved)
 		cm := &corev1.ConfigMap{}
-		if err := c.Get(ctx, client.ObjectKey{Name: name, Namespace: namespace}, cm); err != nil {
-			return "", fmt.Errorf("failed to get configmap %s/%s: %w", namespace, name, err)
+		if err := getVariableSource(ctx, c, "configmap", namespace, name, cm); err != nil {
+			return "", err
 		}
 		val, ok := cm.Data[key]
 		if !ok {
@@ -1103,6 +1176,33 @@ func ResolveFieldRef(obj client.Object, fieldPath string) (string, error) {
 		return "", fmt.Errorf("fieldPath %q not found on object %s", fieldPath, obj.GetName())
 	}
 	return val, nil
+}
+
+// InvalidBMCSettingsSummary lists every rejected BMC setting by name and reason. It leaves out the
+// rejected value, which may have been read from a Secret through a variable, so the text is safe
+// for status conditions and logs. The second result is false if err holds no InvalidBMCSettingsError.
+func InvalidBMCSettingsSummary(err error) (string, bool) {
+	var parts []string
+	var walk func(error)
+	walk = func(e error) {
+		switch x := e.(type) {
+		case nil:
+		case *bmc.InvalidBMCSettingsError:
+			parts = append(parts, fmt.Sprintf("%s: %s", x.SettingName, x.Message))
+		case interface{ Unwrap() []error }:
+			for _, inner := range x.Unwrap() {
+				walk(inner)
+			}
+		case interface{ Unwrap() error }:
+			walk(x.Unwrap())
+		}
+	}
+	walk(err)
+	if len(parts) == 0 {
+		return "", false
+	}
+	slices.Sort(parts)
+	return strings.Join(parts, "; "), true
 }
 
 // SettingKeys returns only the map keys of a SettingsAttributes map for safe logging.

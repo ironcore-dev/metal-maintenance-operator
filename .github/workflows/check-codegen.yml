@@ -10,18 +10,12 @@ jobs:
   check-codegen:
     runs-on: ubuntu-latest
     steps:
-    - uses: actions/checkout@v7.0.1
-    - uses: actions/setup-go@v7.0.0
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+    - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
       with:
         go-version-file: 'go.mod'
-    - name: Run make generate
-      run: make generate
-    - name: Run make manifests
-      run: make manifests
-    - name: Run make docs
-      run: make docs
-    - name: Run make helm
-      run: make helm
+    - name: Run make check-gen
+      run: make check-gen
     - name: Compare the expected and actual generated/* directories
       run: |
         if [ "$(git diff | wc -l)" -gt "0" ]; then
