@@ -6,6 +6,7 @@ package v1alpha1
 import (
 	"context"
 	"fmt"
+	"time"
 
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -31,31 +32,81 @@ func SetupBMCUserWebhookWithManager(mgr ctrl.Manager) error {
 // NOTE: The 'path' attribute must follow a specific pattern and should not be modified directly here.
 // +kubebuilder:webhook:path=/validate-baseboard-metal-ironcore-dev-v1alpha1-bmcuser,mutating=false,failurePolicy=fail,sideEffects=None,groups=baseboard.metal.ironcore.dev,resources=bmcusers,verbs=create;update,versions=v1alpha1,name=vbmcuser-v1alpha1.kb.io,admissionReviewVersions=v1
 
-// BMCUserValidator validates BMCUser resources.
+// BMCUserValidator validates BMCUser resources on create and update.
 //
 // NOTE: The +kubebuilder:object:generate=false marker prevents controller-gen from generating DeepCopy methods,
 // as this struct is used only for temporary operations and does not need to be deeply copied.
+// +kubebuilder:object:generate=false
 type BMCUserValidator struct {
 	Client client.Reader
 }
 
-// ValidateCreate implements admission.Validator.
+// ValidateCreate implements admission.Validator so a webhook will be registered for the type BMCUser.
 func (v *BMCUserValidator) ValidateCreate(ctx context.Context, obj *baseboardv1alpha1.BMCUser) (admission.Warnings, error) {
 	bmcuserlog.Info("Validation for BMCUser upon creation", "name", obj.GetName())
-	return v.validateOperatorAdminUniqueness(ctx, obj)
+	if warn, err := v.validateOperatorAdminUniqueness(ctx, obj); err != nil {
+		return warn, err
+	}
+	return validateBMCUserTTLFields(obj, nil)
 }
 
-// ValidateUpdate implements admission.Validator.
+// ValidateUpdate implements admission.Validator so a webhook will be registered for the type BMCUser.
 func (v *BMCUserValidator) ValidateUpdate(ctx context.Context, oldObj, newObj *baseboardv1alpha1.BMCUser) (admission.Warnings, error) {
 	bmcuserlog.Info("Validation for BMCUser upon update", "name", newObj.GetName())
-	if uniquenessFieldsUnchanged(oldObj, newObj) {
-		return nil, nil
+	if !uniquenessFieldsUnchanged(oldObj, newObj) {
+		if warn, err := v.validateOperatorAdminUniqueness(ctx, newObj); err != nil {
+			return warn, err
+		}
 	}
-	return v.validateOperatorAdminUniqueness(ctx, newObj)
+	return validateBMCUserTTLFields(newObj, oldObj)
 }
 
-// ValidateDelete implements admission.Validator.
+// ValidateDelete implements admission.Validator so a webhook will be registered for the type BMCUser.
 func (v *BMCUserValidator) ValidateDelete(_ context.Context, _ *baseboardv1alpha1.BMCUser) (admission.Warnings, error) {
+	return nil, nil
+}
+
+// validateBMCUserTTLFields enforces TTL field constraints:
+//   - TTL and ExpiresAt are forbidden on OperatorAdmin users.
+//   - ExpiresAt must be in the future at creation time.
+//   - At update time, ExpiresAt must be in the future unless it was already in the
+//     past (clearing or extending an expired window is allowed).
+func validateBMCUserTTLFields(obj, old *baseboardv1alpha1.BMCUser) (admission.Warnings, error) {
+	var errs field.ErrorList
+	specPath := field.NewPath("spec")
+
+	if obj.Spec.Type == baseboardv1alpha1.BMCUserTypeOperatorAdmin {
+		if obj.Spec.TTL != nil {
+			errs = append(errs, field.Forbidden(specPath.Child("ttl"),
+				"TTL is not allowed for OperatorAdmin users"))
+		}
+		if obj.Spec.ExpiresAt != nil {
+			errs = append(errs, field.Forbidden(specPath.Child("expiresAt"),
+				"ExpiresAt is not allowed for OperatorAdmin users"))
+		}
+		if len(errs) > 0 {
+			return nil, apierrors.NewInvalid(
+				schema.GroupKind{Group: obj.GroupVersionKind().Group, Kind: obj.Kind},
+				obj.GetName(), errs)
+		}
+		return nil, nil
+	}
+
+	if obj.Spec.ExpiresAt != nil {
+		isCreate := old == nil
+		oldExpiredAlready := old != nil && old.Spec.ExpiresAt != nil && !old.Spec.ExpiresAt.After(time.Now())
+
+		if obj.Spec.ExpiresAt.Before(&metav1.Time{Time: timeNow()}) && (isCreate || !oldExpiredAlready) {
+			errs = append(errs, field.Invalid(specPath.Child("expiresAt"), obj.Spec.ExpiresAt,
+				fmt.Sprintf("ExpiresAt must be in the future (got %s)", obj.Spec.ExpiresAt)))
+		}
+	}
+
+	if len(errs) > 0 {
+		return nil, apierrors.NewInvalid(
+			schema.GroupKind{Group: obj.GroupVersionKind().Group, Kind: obj.Kind},
+			obj.GetName(), errs)
+	}
 	return nil, nil
 }
 
@@ -116,6 +167,9 @@ func (v *BMCUserValidator) validateOperatorAdminUniqueness(ctx context.Context, 
 	}
 	return nil, nil
 }
+
+// timeNow is a variable so tests can override the current time.
+var timeNow = func() time.Time { return time.Now() }
 
 // uniquenessFieldsUnchanged returns true when the fields that matter for
 // OperatorAdmin uniqueness — Type, BMCRef.Name, and the controlling owner —
