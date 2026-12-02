@@ -21,6 +21,7 @@ import (
 	"github.com/ironcore-dev/metal-operator/bmc"
 	"github.com/ironcore-dev/metal-operator/pkg/bmcutils"
 	corev1 "k8s.io/api/core/v1"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	apimeta "k8s.io/apimachinery/pkg/api/meta"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/labels"
@@ -1081,7 +1082,11 @@ func (r *BMCUserSetReconciler) completeFactoryRotation(
 	retainCredential := set.Spec.FactoryAccount.RetainCredential == nil || *set.Spec.FactoryAccount.RetainCredential
 	if !retainCredential && activeAdmin.Status.OriginalFactorySecretRef != nil {
 		origSecret := &metalv1alpha1.BMCSecret{}
-		if err := r.Get(ctx, client.ObjectKey{Name: activeAdmin.Status.OriginalFactorySecretRef.Name}, origSecret); err == nil {
+		if err := r.Get(ctx, client.ObjectKey{Name: activeAdmin.Status.OriginalFactorySecretRef.Name}, origSecret); err != nil {
+			if !apierrors.IsNotFound(err) {
+				return fmt.Errorf("BMC %s: failed to get original break-glass BMCSecret for cleanup: %w", bmcObj.Name, err)
+			}
+		} else {
 			if err := r.Delete(ctx, origSecret); client.IgnoreNotFound(err) != nil {
 				return fmt.Errorf("BMC %s: failed to delete original break-glass BMCSecret: %w", bmcObj.Name, err)
 			}
