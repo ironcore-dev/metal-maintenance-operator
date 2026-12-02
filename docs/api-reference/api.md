@@ -692,7 +692,7 @@ _Appears in:_
 | Field | Description | Default | Validation |
 | --- | --- | --- | --- |
 | `action` _[FactoryAccountAction](#factoryaccountaction)_ | Action specifies what to do with the factory account once both operator accounts are proven.<br />Rotate changes the password (risky if interrupted; opt-in only). Disable sets Enabled=false on<br />the BMC and, when RetainCredential is true (the default), stores a new random password in a<br />break-glass BMCSecret before disabling (idempotent, reversible, recommended for production).<br />None leaves the account untouched.<br />Defaults to Disable. | Disable | Enum: [Rotate Disable None] <br /> |
-| `userNames` _string array_ | UserNames is an explicit list of factory account usernames to act on.<br />When empty, the username is read from the BMCSecret referenced by<br />BMCUser.Status.BootstrapSecretRef (the credential the BMC shipped with). |  |  |
+| `userNames` _string array_ | UserNames is an explicit list of factory account usernames to act on.<br />When empty, the username is read from the BMCSecret referenced by<br />BMCUser.Status.BootstrapSecretRef (the credential the BMC shipped with). |  | items:MinLength: 1 <br /> |
 | `retainCredential` _boolean_ | RetainCredential keeps the rotated password as an immutable BMCSecret<br />labelled baseboard.metal.ironcore.dev/credential-role=break-glass.<br />The secret is owned by the active OperatorAdmin BMCUser.<br />Defaults to true. | true |  |
 | `ignoreVendors` _string array_ | IgnoreVendors lists manufacturers (case-insensitive, matched against<br />BMC.Status.Manufacturer) for which factory account handling is skipped. |  |  |
 
