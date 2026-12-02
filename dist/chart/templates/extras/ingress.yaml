@@ -18,9 +18,6 @@ spec:
     app.kubernetes.io/instance: {{ .Release.Name }}
   type: ClusterIP
 ---
-# Single Ingress for both backends on this operator's hostname:
-#   /             → port 8082 (sanitization report callback)
-#   /serverevents → port 9092 (Redfish push event receiver, when telemetry enabled)
 apiVersion: networking.k8s.io/v1
 kind: Ingress
 metadata:
@@ -47,13 +44,4 @@ spec:
             name: {{ include "metal-maintenance-operator.fullname" . }}
             port:
               number: {{ .Values.ingress.port }}
-{{- if and .Values.telemetry.events.ingress.enabled .Values.telemetry.events.serviceEnabled }}
-      - path: /serverevents
-        pathType: Prefix
-        backend:
-          service:
-            name: {{ include "metal-maintenance-operator.resourceName" (dict "suffix" "controller-manager-telemetry-events" "context" $) }}
-            port:
-              number: {{ .Values.telemetry.events.port }}
-{{- end }}
 {{- end }}

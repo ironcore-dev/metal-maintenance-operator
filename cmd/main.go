@@ -1,4 +1,4 @@
-// SPDX-FileCopyrightText: SAP SE or an SAP affiliate company and IronCore contributors
+// SPDX-FileCopyrightText: Contributors to the IronCore project
 // SPDX-License-Identifier: Apache-2.0
 
 package main
@@ -17,12 +17,9 @@ import (
 	"github.com/ironcore-dev/metal-maintenance-operator/internal/cli"
 	"github.com/ironcore-dev/metal-maintenance-operator/internal/configloader"
 	"github.com/ironcore-dev/metal-maintenance-operator/internal/controller/config"
-	"github.com/ironcore-dev/metal-maintenance-operator/internal/discovery"
 	"github.com/ironcore-dev/metal-maintenance-operator/internal/ignition"
 	"github.com/ironcore-dev/metal-maintenance-operator/internal/registry"
 	"github.com/ironcore-dev/metal-maintenance-operator/internal/server"
-	telemetryruntime "github.com/ironcore-dev/metal-maintenance-operator/internal/telemetry/runtime"
-	promsink "github.com/ironcore-dev/metal-maintenance-operator/internal/telemetry/sink/prometheus"
 	metalv1alpha1bmc "github.com/ironcore-dev/metal-operator/bmc"
 
 	// Import all Kubernetes client auth plugins (e.g. Azure, GCP, OIDC, etc.)
@@ -58,6 +55,7 @@ import (
 	systemctrl "github.com/ironcore-dev/metal-maintenance-operator/internal/controller/system"
 	vendorconsolectrl "github.com/ironcore-dev/metal-maintenance-operator/internal/controller/vendorconsole"
 	"github.com/ironcore-dev/metal-maintenance-operator/internal/indexers"
+	"github.com/ironcore-dev/metal-maintenance-operator/internal/metrics"
 	"github.com/ironcore-dev/metal-maintenance-operator/internal/token"
 	utils "github.com/ironcore-dev/metal-maintenance-operator/internal/utils"
 	webhookbaseboardv1alpha1 "github.com/ironcore-dev/metal-maintenance-operator/internal/webhook/baseboard/v1alpha1"
@@ -110,6 +108,7 @@ func main() {
 	var probeEnableSSH bool
 	var probeEnablePasswd bool
 	var probeUser string
+	var probeNTPServers string
 	var registryURL string
 	var registryBindAddress string
 	var registryDataMaxAge time.Duration
@@ -169,6 +168,8 @@ func main() {
 	flag.StringVar(&probeUser, "probe-user", "metal",
 		"Username created in the discovery ignition when --probe-enable-ssh or --probe-enable-passwd is set. "+
 			"Stored in the server's ignition secret under 'probe-user'.")
+	flag.StringVar(&probeNTPServers, "probe-ntp-servers", "",
+		"Space-separated NTP server hostnames to configure in the discovery ignition via systemd-timesyncd.")
 	flag.StringVar(&registryURL, "registry-url", "", "Externally reachable URL of the discovery registry. "+
 		"Falls back to the REGISTRY_ADDRESS env var and --registry-bind-address port.")
 	flag.StringVar(&registryBindAddress, "registry-bind-address", ":10000",
@@ -193,8 +194,7 @@ func main() {
 	flag.StringVar(&managerNamespace, "manager-namespace", "",
 		"Namespace the manager runs in (used for BMC/BIOS controller secrets and boot configs).")
 	flag.StringVar(&configMapCacheNamespaces, "configmap-cache-namespaces", "",
-		"Comma-separated white-list of additional namespaces the manager's ConfigMap cache watches, "+
-			"on top of the telemetry ConfigMap.")
+		"Comma-separated white-list of additional namespaces the manager's ConfigMap cache watches.")
 	flag.StringVar(&secretCacheNamespaces, "secret-cache-namespaces", "",
 		"Comma-separated white-list of namespaces the manager's Secret cache watches. When set, reads of Secrets "+
 			"outside these namespaces through the manager client fail. "+
@@ -250,47 +250,6 @@ func main() {
 			"characters, and the global fallback length). Leave empty (the default) to disable ConfigMap-based overrides.")
 	flag.StringVar(&bmcUserConfigNamespace, "bmcuser-config-namespace", "",
 		"Namespace of the BMCUser ConfigMap. Defaults to POD_NAMESPACE. Ignored when --bmcuser-config-name is empty.")
-
-	// Telemetry collector flags. The whole pipeline is gated by
-	// --enable-telemetry — when off (the default), zero telemetry
-	// Runnables are added to the manager and the operator behaves
-	// exactly like a pure maintenance operator.
-	var (
-		enableTelemetry                bool
-		telemetryConfigName            string
-		telemetryConfigNamespace       string
-		telemetryReceiverURL           string
-		telemetryEventsAddr            string
-		telemetryInsecureTLS           bool
-		telemetryEnableCriticalHandler bool
-		telemetrySubscriberID          string
-	)
-	flag.BoolVar(&enableTelemetry, "enable-telemetry", false,
-		"Enable the BMC event-push pipeline: subscribes for Event-format pushes on event-eligible BMCs, "+
-			"receives them at --telemetry-events-bind-address, and (optionally) writes a "+
-			"CriticalEventReceived condition on matching Servers via the readiness bridge. "+
-			"Metric scraping is a separate concern handled by an external redfish-exporter that "+
-			"scrapes BMCs via the always-on /sd/bmcs service-discovery endpoint.")
-	flag.StringVar(&telemetryConfigName, "telemetry-config-name", "telemetry-collector-config",
-		"Name of the ConfigMap holding the telemetry configuration. Ignored when --enable-telemetry=false.")
-	flag.StringVar(&telemetryConfigNamespace, "telemetry-config-namespace", "",
-		"Namespace of the telemetry ConfigMap. Defaults to POD_NAMESPACE.")
-	flag.StringVar(&telemetryReceiverURL, "telemetry-receiver-url", "",
-		"Externally-reachable base URL BMCs POST events to. Required when --enable-telemetry is set.")
-	flag.StringVar(&telemetryEventsAddr, "telemetry-events-bind-address", ":9092",
-		"Listen address for the Redfish event receiver.")
-	flag.BoolVar(&telemetryInsecureTLS, "telemetry-bmc-insecure-tls", false,
-		"Skip TLS verification when the operator dials BMCs. Default false (secure). ")
-	flag.BoolVar(&telemetryEnableCriticalHandler, "telemetry-enable-critical-event-handler", false,
-		"When true, Critical-severity Redfish events set a CriticalEventReceived condition on the matching Server. "+
-			"The operator does not create any ServerReadinessRule; apply "+
-			"config/samples/serverreadinessrule-critical-event.yaml (or equivalent) by hand to consume the condition.")
-	flag.StringVar(&telemetrySubscriberID, "telemetry-subscriber-id", "",
-		"Single path segment that scopes this binary's subscriptions when multiple subscribers "+
-			"(e.g. the maintenance operator and an external redfish-exporter) share a BMC fleet. "+
-			"Becomes the <subscriberID> segment in /serverevents/<subscriberID>/alerts/<bmcName>. "+
-			"Empty defaults to \"metal-maintenance-operator\" — set explicitly only when running "+
-			"alongside another subscriber against the same BMCs.")
 
 	opts := zap.Options{
 		Development: true,
@@ -368,15 +327,6 @@ func main() {
 				setupLog.Error(err, "Invalid --registry-bind-address")
 				os.Exit(1)
 			}
-		}
-	}
-
-	if enableTelemetry && telemetryConfigNamespace == "" {
-		telemetryConfigNamespace = os.Getenv("POD_NAMESPACE")
-		if telemetryConfigNamespace == "" {
-			setupLog.Error(nil,
-				"Telemetry ConfigMap namespace resolution failed: neither --telemetry-config-namespace nor POD_NAMESPACE is set")
-			os.Exit(1)
 		}
 	}
 
@@ -478,7 +428,6 @@ func main() {
 				configMapCacheByObject(
 					splitAndTrim(configMapCacheNamespaces),
 					namedConfigMapRefs(
-						enableTelemetry, telemetryConfigNamespace, telemetryConfigName,
 						firmwareUpdateConfigNamespace, firmwareUpdateConfigName,
 						bmcUserConfigNamespace, bmcUserConfigName,
 					)...,
@@ -503,15 +452,6 @@ func main() {
 	})
 	if err != nil {
 		setupLog.Error(err, "unable to start manager")
-		os.Exit(1)
-	}
-
-	if err := promsink.NewFirmwareStateCollector(mgr.GetClient(), ctrlmetrics.Registry); err != nil {
-		setupLog.Error(err, "Failed to register FirmwareStateCollector")
-		os.Exit(1)
-	}
-	if err := promsink.NewSettingsStateCollector(mgr.GetClient(), ctrlmetrics.Registry); err != nil {
-		setupLog.Error(err, "Failed to register SettingsStateCollector")
 		os.Exit(1)
 	}
 
@@ -576,6 +516,7 @@ func main() {
 				User:         probeUser,
 				SigningKey:   discoverySigningKey,
 				TokenExpiry:  discoveryTokenExpiry,
+				NTPServers:   probeNTPServers,
 			}).Ignition,
 			Registry:           registryServer,
 			RegistryDataMaxAge: registryDataMaxAge,
@@ -876,57 +817,13 @@ func main() {
 	}
 	// +kubebuilder:scaffold:builder
 
-	if enableTelemetry {
-		telemetryOpts := telemetryruntime.Options{
-			ConfigName:                 telemetryConfigName,
-			ConfigNamespace:            telemetryConfigNamespace,
-			ReceiverURL:                telemetryReceiverURL,
-			EventsAddr:                 telemetryEventsAddr,
-			InsecureTLS:                telemetryInsecureTLS,
-			SubscriberID:               telemetrySubscriberID,
-			EnableCriticalEventHandler: telemetryEnableCriticalHandler,
-		}
-		if err := telemetryruntime.AddTo(mgr, &telemetryOpts); err != nil {
-			setupLog.Error(err, "Failed to add telemetry pipeline")
-			os.Exit(1)
-		}
-		setupLog.Info("Enabled telemetry pipeline",
-			"configMap", telemetryConfigNamespace+"/"+telemetryConfigName,
-			"receiverURL", telemetryReceiverURL)
-
-		// BMC service-discovery endpoint: omit BMCs with active push
-		// subscriptions so the exporter only scrapes what the push pipeline
-		// hasn't claimed.
-		sdHandler := &discovery.Handler{
-			Client:                 mgr.GetClient(),
-			Log:                    ctrl.Log.WithName("discovery"),
-			SubscribedBMCs:         telemetryOpts.ActiveSubscriptions,
-			UnsubscribedBMCReasons: telemetryOpts.UnsubscribedBMCReasons,
-		}
-		if err := mgr.AddMetricsServerExtraHandler(discovery.Path, sdHandler); err != nil {
-			setupLog.Error(err, "Failed to register BMC service discovery handler", "path", discovery.Path)
-			os.Exit(1)
-		}
-	} else {
-		// Telemetry disabled: register the SD endpoint without subscription
-		// filtering — the exporter scrapes all BMCs.
-		sdHandler := &discovery.Handler{
-			Client: mgr.GetClient(),
-			Log:    ctrl.Log.WithName("discovery"),
-		}
-		if err := mgr.AddMetricsServerExtraHandler(discovery.Path, sdHandler); err != nil {
-			setupLog.Error(err, "Failed to register BMC service discovery handler", "path", discovery.Path)
-			os.Exit(1)
-		}
+	if err := metrics.NewFirmwareStateCollector(mgr.GetClient(), ctrlmetrics.Registry); err != nil {
+		setupLog.Error(err, "Unable to register FirmwareStateCollector")
+		os.Exit(1)
 	}
-	if metricsAddr == "0" || metricsAddr == "" {
-		setupLog.Info("BMC service discovery registered but metrics server is disabled",
-			"path", discovery.Path,
-			"hint", "set --metrics-bind-address to enable")
-	} else {
-		setupLog.Info("Registered BMC service discovery on metrics server",
-			"path", discovery.Path,
-			"metricsBindAddress", metricsAddr)
+	if err := metrics.NewSettingsStateCollector(mgr.GetClient(), ctrlmetrics.Registry); err != nil {
+		setupLog.Error(err, "Unable to register SettingsStateCollector")
+		os.Exit(1)
 	}
 
 	if err := mgr.AddHealthzCheck("healthz", healthz.Ping); err != nil {
@@ -953,19 +850,13 @@ type namedConfigMapRef struct {
 }
 
 // namedConfigMapRefs builds the list of namedConfigMapRefs for
-// configMapCacheByObject from each feature's enabled flag and
-// namespace/name pair. Disabled or incompletely-configured features are
-// silently skipped (configMapCacheByObject already treats an empty list as
-// "no restriction needed" for that entry).
+// configMapCacheByObject from each feature's namespace/name pair.
+// Incompletely-configured features are silently skipped.
 func namedConfigMapRefs(
-	telemetryEnabled bool, telemetryNS, telemetryName string,
 	firmwareUpdateConfigNS, firmwareUpdateConfigName string,
 	bmcUserConfigNS, bmcUserConfigName string,
 ) []namedConfigMapRef {
 	var refs []namedConfigMapRef
-	if telemetryEnabled && telemetryNS != "" && telemetryName != "" {
-		refs = append(refs, namedConfigMapRef{Namespace: telemetryNS, Name: telemetryName})
-	}
 	if firmwareUpdateConfigName != "" && firmwareUpdateConfigNS != "" {
 		refs = append(refs, namedConfigMapRef{Namespace: firmwareUpdateConfigNS, Name: firmwareUpdateConfigName})
 	}

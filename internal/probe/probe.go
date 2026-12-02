@@ -1,4 +1,4 @@
-// SPDX-FileCopyrightText: 2026 SAP SE or an SAP affiliate company and IronCore contributors
+// SPDX-FileCopyrightText: 2026 Contributors to the IronCore project
 // SPDX-License-Identifier: Apache-2.0
 
 package probe
@@ -16,6 +16,7 @@ import (
 	"github.com/ironcore-dev/metal-maintenance-operator/internal/registry"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/util/wait"
+	"k8s.io/klog/v2"
 )
 
 type Agent struct {
@@ -203,6 +204,7 @@ func (a *Agent) registerServer(ctx context.Context) error {
 			Jitter:   0.1,
 		},
 		func(ctx context.Context) (bool, error) {
+			a.log.Info("Sending registration payload", "uuid", payload.SystemUUID, "timestamp", klog.SafePtr(payload.Data.Timestamp))
 			jsonData, err := json.Marshal(payload)
 			if err != nil {
 				return false, err
