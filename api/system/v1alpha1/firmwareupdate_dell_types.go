@@ -110,12 +110,6 @@ type DellFirmwareUpdateStatus struct {
 	// empty) slice indicates the baseline has been captured for the current pass.
 	// +optional
 	BaselineJobIDs []string `json:"baselineJobIDs,omitempty"`
-
-	// CheckRetryCount counts how many consecutive repository-check jobs have been
-	// abandoned due to RepositoryCheckJobTimeout expiry. Reset to zero on the first
-	// successful (non-timed-out) check completion.
-	// +optional
-	CheckRetryCount int32 `json:"checkRetryCount,omitempty"`
 }
 
 // DellFirmwareRepository describes the network share hosting Dell's update repository/catalog,
