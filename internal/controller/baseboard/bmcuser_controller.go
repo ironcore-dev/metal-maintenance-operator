@@ -526,7 +526,8 @@ func (r *BMCUserReconciler) hasPeerRotationInFlight(ctx context.Context, user *b
 	inFlight := make(map[string]bool, len(rotations))
 	for _, rot := range rotations {
 		if rot.Status.Phase != baseboardv1alpha1.BMCUserRotationPhaseSucceeded &&
-			rot.Status.Phase != baseboardv1alpha1.BMCUserRotationPhaseFailed {
+			rot.Status.Phase != baseboardv1alpha1.BMCUserRotationPhaseFailed &&
+			rot.Status.TriggerReason != baseboardv1alpha1.BMCUserRotationTriggerFactoryBootstrap {
 			inFlight[rot.Spec.BMCUserRef.Name] = true
 		}
 	}
