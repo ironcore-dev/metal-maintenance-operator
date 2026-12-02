@@ -4,6 +4,7 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"crypto/tls"
 	"flag"
@@ -518,6 +519,10 @@ func main() {
 				TokenExpiry:  discoveryTokenExpiry,
 				NTPServers:   probeNTPServers,
 			}).Ignition,
+			IgnitionSecretNeedsUpdate: func(secret *corev1.Secret) bool {
+				return len(discoverySigningKey) > 0 &&
+					!bytes.Contains(secret.Data["ignition"], []byte("--registry-token="))
+			},
 			Registry:           registryServer,
 			RegistryDataMaxAge: registryDataMaxAge,
 			ResyncInterval:     registryResyncInterval,
