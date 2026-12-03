@@ -14,6 +14,7 @@
 Package v1alpha1 contains API Schema definitions for the baseboard v1alpha1 API group.
 
 ### Resource Types
+- [BMCCertificate](#bmccertificate)
 - [BMCSettings](#bmcsettings)
 - [BMCSettingsSet](#bmcsettingsset)
 - [BMCUser](#bmcuser)
@@ -22,6 +23,88 @@ Package v1alpha1 contains API Schema definitions for the baseboard v1alpha1 API 
 - [BMCVersion](#bmcversion)
 - [BMCVersionSet](#bmcversionset)
 
+
+
+#### BMCCertificate
+
+
+
+BMCCertificate is the Schema for the bmccertificates API.
+
+
+
+
+
+| Field | Description | Default | Validation |
+| --- | --- | --- | --- |
+| `apiVersion` _string_ | `baseboard.metal.ironcore.dev/v1alpha1` | | |
+| `kind` _string_ | `BMCCertificate` | | |
+| `metadata` _[ObjectMeta](https://kubernetes.io/docs/reference/generated/kubernetes-api/v1.35/#objectmeta-v1-meta)_ | Refer to Kubernetes API documentation for fields of `metadata`. |  |  |
+| `spec` _[BMCCertificateSpec](#bmccertificatespec)_ |  |  |  |
+| `status` _[BMCCertificateStatus](#bmccertificatestatus)_ |  |  |  |
+
+
+#### BMCCertificateSpec
+
+
+
+BMCCertificateSpec defines the desired state of BMCCertificate.
+
+
+
+_Appears in:_
+- [BMCCertificate](#bmccertificate)
+
+| Field | Description | Default | Validation |
+| --- | --- | --- | --- |
+| `bmcRef` _[LocalObjectReference](https://kubernetes.io/docs/reference/generated/kubernetes-api/v1.35/#localobjectreference-v1-core)_ | BMCRef is a reference to the BMC object whose TLS certificate should be managed. |  |  |
+| `commonName` _string_ | CommonName is the CN to use in the CSR. Defaults to the BMC's hostname when unset. |  |  |
+| `dnsNames` _string array_ | DNSNames is the list of DNS Subject Alternative Names to include in the CSR. |  |  |
+| `ipAddresses` _string array_ | IPAddresses is a list of IP address SANs to include in the CSR. |  |  |
+| `signerName` _string_ | SignerName is the signer to request when creating the CertificateSigningRequest.<br />Use "kubernetes.io/kubelet-serving" for the built-in signer, or a cert-manager<br />signer such as "clusterissuers.cert-manager.io/my-issuer" for ACME-signed certs. | kubernetes.io/kubelet-serving |  |
+| `autoApprove` _boolean_ | AutoApprove controls whether the operator auto-approves its own CSR.<br />Set to false when an external approver (cert-manager approver-policy, etc.) handles approval. | true |  |
+| `renewalWindow` _[Duration](https://kubernetes.io/docs/reference/generated/kubernetes-api/v1.35/#duration-v1-meta)_ | RenewalWindow is how far before expiry to begin renewal. Defaults to 30 days. | 720h |  |
+| `csrSubject` _[CSRSubjectSpec](#csrsubjectspec)_ | CSRSubject holds optional X.509 subject fields for the CSR (O, OU, C, ST, L). |  |  |
+
+
+#### BMCCertificateState
+
+_Underlying type:_ _string_
+
+BMCCertificateState describes the lifecycle phase of a BMCCertificate.
+
+
+
+_Appears in:_
+- [BMCCertificateStatus](#bmccertificatestatus)
+
+| Field | Description |
+| --- | --- |
+| `Pending` | BMCCertificateStatePending means the controller will check whether a certificate<br />needs to be issued or renewed.<br /> |
+| `CSRCreated` | BMCCertificateStateCSRCreated means a Kubernetes CertificateSigningRequest has been<br />submitted and the controller is waiting for a signer to sign it.<br /> |
+| `Installing` | BMCCertificateStateInstalling means a signed certificate has been retrieved and<br />the controller is installing it on the BMC.<br /> |
+| `Issued` | BMCCertificateStateIssued means the signed certificate has been successfully<br />installed on the BMC. The controller monitors expiry and renews when needed.<br /> |
+| `Failed` | BMCCertificateStateFailed means the last operation failed. The controller will<br />retry on the next reconcile.<br /> |
+
+
+#### BMCCertificateStatus
+
+
+
+BMCCertificateStatus defines the observed state of BMCCertificate.
+
+
+
+_Appears in:_
+- [BMCCertificate](#bmccertificate)
+
+| Field | Description | Default | Validation |
+| --- | --- | --- | --- |
+| `state` _[BMCCertificateState](#bmccertificatestate)_ | State is the current lifecycle phase. | Pending |  |
+| `certificateSigningRequestName` _string_ | CertificateSigningRequestName is the name of the Kubernetes CSR object created<br />during the most recent issuance attempt. |  |  |
+| `certificateExpiry` _[Time](https://kubernetes.io/docs/reference/generated/kubernetes-api/v1.35/#time-v1-meta)_ | CertificateExpiry is when the installed certificate expires. |  |  |
+| `observedGeneration` _integer_ | ObservedGeneration is the generation last reconciled by the controller. |  |  |
+| `conditions` _[Condition](https://kubernetes.io/docs/reference/generated/kubernetes-api/v1.35/#condition-v1-meta) array_ | Conditions holds the latest available observations. |  |  |
 
 
 #### BMCSettings
@@ -672,6 +755,26 @@ _Appears in:_
 | `serverMaintenancePolicy` _[ServerMaintenancePolicy](#servermaintenancepolicy)_ | ServerMaintenancePolicy is a maintenance policy to be applied on the server. |  |  |
 | `readinessGates` _ConditionRequirement array_ | ReadinessGates is a list of Server conditions that must be satisfied before the<br />controller starts applying this resource. Semantics mirror Kubernetes<br />Pod.Spec.ReadinessGates: every listed condition type must be present on the related<br />Server(s) with the required status. |  |  |
 | `completionConditionType` _string_ | CompletionConditionType, if set, is the condition Type patched (status True) onto the<br />related Server(s) once this resource reaches its terminal success state. Downstream<br />resources can reference this Type in their own ReadinessGates to build a manual<br />sequence across resources.<br />Immutable once set: it can be patched from empty to a value, but not changed or cleared<br />afterwards. |  | MaxLength: 316 <br />Pattern: `^([a-z0-9]([-a-z0-9]*[a-z0-9])?(\.[a-z0-9]([-a-z0-9]*[a-z0-9])?)*/)?(([A-Za-z0-9][-A-Za-z0-9_.]*)?[A-Za-z0-9])$` <br /> |
+
+
+#### CSRSubjectSpec
+
+
+
+CSRSubjectSpec holds the X.509 subject fields to include in the generated CSR.
+
+
+
+_Appears in:_
+- [BMCCertificateSpec](#bmccertificatespec)
+
+| Field | Description | Default | Validation |
+| --- | --- | --- | --- |
+| `organization` _string_ | Organization is the O field (e.g. "Example Corp"). |  |  |
+| `organizationalUnit` _string_ | OrganizationalUnit is the OU field. |  |  |
+| `country` _string_ | Country is the two-letter ISO 3166-1 C field (e.g. "DE"). |  |  |
+| `state` _string_ | State is the ST field (e.g. "Baden-Württemberg"). |  |  |
+| `city` _string_ | City is the L (locality) field (e.g. "Walldorf"). |  |  |
 
 
 #### FactoryAccount

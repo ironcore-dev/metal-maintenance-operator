@@ -600,6 +600,20 @@ func main() {
 		os.Exit(1)
 	}
 
+	if err = (&baseboardctrl.BMCCertificateReconciler{
+		Client:             mgr.GetClient(),
+		ManagerNamespace:   managerNamespace,
+		DefaultProtocol:    protocol,
+		SkipCertValidation: skipCertValidation,
+		Scheme:             mgr.GetScheme(),
+		ResyncInterval:     resyncInterval,
+		Conditions:         accessor,
+		BMCOptions:         bmcOpts,
+	}).SetupWithManager(mgr); err != nil {
+		setupLog.Error(err, "Unable to create BMCCertificate controller")
+		os.Exit(1)
+	}
+
 	if err = (&baseboardctrl.BMCSettingsSetReconciler{
 		Client:         mgr.GetClient(),
 		Scheme:         mgr.GetScheme(),

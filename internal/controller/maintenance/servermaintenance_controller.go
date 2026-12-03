@@ -506,9 +506,6 @@ func (r *ServerMaintenanceReconciler) enqueueMaintenanceByServerRefs() handler.E
 		}
 
 		var req []reconcile.Request
-		if server.Status.State == metalv1alpha1.ServerStateInitial {
-			return nil
-		}
 
 		if owner, ok := server.GetAnnotations()[controllerutils.ServerMaintenanceOwnerAnnotation]; ok {
 			if ns, name, found := strings.Cut(owner, "/"); found {
