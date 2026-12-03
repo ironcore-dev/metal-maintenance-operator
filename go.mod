@@ -1,6 +1,6 @@
 module github.com/ironcore-dev/metal-maintenance-operator
 
-go 1.27.0
+go 1.26.3
 
 require (
 	github.com/HewlettPackard/oneview-golang v11.5.0+incompatible
@@ -121,5 +121,3 @@ require (
 	sigs.k8s.io/structured-merge-diff/v6 v6.4.2 // indirect
 	sigs.k8s.io/yaml v1.6.0 // indirect
 )
-
-replace github.com/ironcore-dev/metal-operator => ../metal-operator
