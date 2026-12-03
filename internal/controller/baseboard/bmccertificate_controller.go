@@ -166,7 +166,7 @@ func (r *BMCCertificateReconciler) handlePendingState(ctx context.Context, bmcCe
 	}
 	defer bmcClient.Logout()
 
-	certMgr, ok := bmcClient.(bmc.CertificateManager)
+	certMgr, ok := bmcClient.(certificateManager)
 	if !ok {
 		return ctrl.Result{}, fmt.Errorf("BMC client for %s does not support certificate management", bmcObj.Name)
 	}
@@ -293,7 +293,7 @@ func (r *BMCCertificateReconciler) handleInstallingState(ctx context.Context, bm
 	}
 	defer bmcClient.Logout()
 
-	certMgr, ok := bmcClient.(bmc.CertificateManager)
+	certMgr, ok := bmcClient.(certificateManager)
 	if !ok {
 		return ctrl.Result{}, fmt.Errorf("BMC client for %s does not support certificate management", bmcObj.Name)
 	}
@@ -384,8 +384,8 @@ func (r *BMCCertificateReconciler) resolveCommonName(bmcCert *baseboardv1alpha1.
 	return bmcObj.Status.IP.String()
 }
 
-func (r *BMCCertificateReconciler) buildCSRParameters(bmcCert *baseboardv1alpha1.BMCCertificate, commonName string) bmc.CSRParameters {
-	params := bmc.CSRParameters{
+func (r *BMCCertificateReconciler) buildCSRParameters(bmcCert *baseboardv1alpha1.BMCCertificate, commonName string) csrParameters {
+	params := csrParameters{
 		CommonName:       commonName,
 		AlternativeNames: append(append([]string{}, bmcCert.Spec.DNSNames...), bmcCert.Spec.IPAddresses...),
 	}
