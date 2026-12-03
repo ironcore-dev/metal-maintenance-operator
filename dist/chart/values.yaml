@@ -247,6 +247,9 @@ additionalSecrets: []
 ## All three fields are required; the manager will refuse to start without them.
 ##
 sanitization:
+  ## Whether to create the sanitization Namespace. Set to false when the namespace is managed
+  ## by a remote installation of this chart.
+  createNamespace: true
   ## Namespace where sanitization ServerClaims are created.
   namespace: "metal-maintenance-sanitization"
   ## OS image for the sanitization job.
