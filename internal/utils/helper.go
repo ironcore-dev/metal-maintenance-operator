@@ -97,6 +97,26 @@ func SetUpgradeTaskNotFound(acc *conditionutils.Accessor, conds *[]metav1.Condit
 	return true, nil
 }
 
+// UpgradeTaskNotAvailable returns the task to record in status once the BMC no longer returns it.
+// Only the URI is kept: the last polled state, status and progress are stale, and the real outcome
+// is unknown.
+func UpgradeTaskNotAvailable(task *api.Task) *api.Task {
+	notAvailable := &api.Task{State: api.TaskStateNotAvailable}
+	if task != nil {
+		notAvailable.URI = task.URI
+	}
+	return notAvailable
+}
+
+// UpgradeTimeoutExceeded reports whether more than expiry has passed since the upgrade was issued,
+// measured from the last transition of the issued condition. An expiry <= 0 disables the timeout.
+func UpgradeTimeoutExceeded(issued *metav1.Condition, expiry time.Duration, now time.Time) bool {
+	if expiry <= 0 || issued == nil || issued.Status != metav1.ConditionTrue {
+		return false
+	}
+	return now.After(issued.LastTransitionTime.Add(expiry))
+}
+
 // MultiErrorTracker wraps multiple errors with an identifier.
 type MultiErrorTracker struct {
 	Identifier string

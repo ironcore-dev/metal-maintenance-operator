@@ -126,6 +126,8 @@ func main() {
 	var resyncInterval time.Duration
 	var biosSettingsTimeoutExpiry time.Duration
 	var rebootTimeoutExpiry time.Duration
+	var biosVersionTimeoutExpiry time.Duration
+	var bmcVersionTimeoutExpiry time.Duration
 	flag.StringVar(&metricsAddr, "metrics-bind-address", "0", "The address the metrics endpoint binds to. "+
 		"Use :8443 for HTTPS or :8080 for HTTP, or leave as 0 to disable the metrics service.")
 	flag.StringVar(&probeAddr, "health-probe-bind-address", ":8081", "The address the probe endpoint binds to.")
@@ -218,6 +220,12 @@ func main() {
 		"Timeout for BIOS settings application before the task is considered expired.")
 	flag.DurationVar(&rebootTimeoutExpiry, "reboot-timeout-expiry", 10*time.Minute,
 		"Timeout waiting for a server to complete a reboot/power-cycle before the task is considered expired.")
+	flag.DurationVar(&biosVersionTimeoutExpiry, "bios-version-timeout-expiry", 60*time.Minute,
+		"Timeout for a BIOS version upgrade, measured from when the upgrade is issued until the new version "+
+			"is verified, before the BIOSVersion is marked Failed. A value <= 0 disables the timeout.")
+	flag.DurationVar(&bmcVersionTimeoutExpiry, "bmc-version-timeout-expiry", 60*time.Minute,
+		"Timeout for a BMC version upgrade, measured from when the upgrade is issued until the new version "+
+			"is verified, before the BMCVersion is marked Failed. A value <= 0 disables the timeout.")
 	var minBMCResetInterval time.Duration
 	flag.DurationVar(&minBMCResetInterval, "min-bmc-reset-interval", 24*time.Hour,
 		"Minimum time that must have passed since a BMC's last completed reset to reissue another reset.")
@@ -614,6 +622,7 @@ func main() {
 		Conditions:                  accessor,
 		BMCOptions:                  bmcOpts,
 		DefaultFailedAutoRetryCount: int32(defaultFailedAutoRetryCountInt),
+		UpgradeTimeoutExpiry:        bmcVersionTimeoutExpiry,
 		MinBMCResetInterval:         minBMCResetInterval,
 	}).SetupWithManager(mgr); err != nil {
 		setupLog.Error(err, "Unable to create BMCVersion controller")
@@ -667,6 +676,7 @@ func main() {
 		BMCOptions:                  bmcOpts,
 		DefaultFailedAutoRetryCount: int32(defaultFailedAutoRetryCountInt),
 		RebootTimeoutExpiry:         rebootTimeoutExpiry,
+		UpgradeTimeoutExpiry:        biosVersionTimeoutExpiry,
 		MinBMCResetInterval:         minBMCResetInterval,
 	}).SetupWithManager(mgr); err != nil {
 		setupLog.Error(err, "Unable to create BIOSVersion controller")
