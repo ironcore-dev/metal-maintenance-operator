@@ -6,9 +6,11 @@ kind: Namespace
 metadata:
   name: {{ . }}
 {{- end }}
---- 
+{{- if .Values.sanitization.createNamespace }}
+---
 # Sanitization Namespace
 apiVersion: v1
 kind: Namespace
 metadata:
   name: {{ .Values.sanitization.namespace }}
+{{- end }}
