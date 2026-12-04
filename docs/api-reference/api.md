@@ -83,6 +83,7 @@ _Appears in:_
 | `Pending` | BMCCertificateStatePending means the controller will check whether a certificate<br />needs to be issued or renewed.<br /> |
 | `CSRCreated` | BMCCertificateStateCSRCreated means a Kubernetes CertificateSigningRequest has been<br />submitted and the controller is waiting for a signer to sign it.<br /> |
 | `Installing` | BMCCertificateStateInstalling means a signed certificate has been retrieved and<br />the controller is installing it on the BMC.<br /> |
+| `Resetting` | BMCCertificateStateResetting means the certificate has been installed and the<br />controller is waiting for the BMC manager reset to complete so the new cert takes effect.<br /> |
 | `Issued` | BMCCertificateStateIssued means the signed certificate has been successfully<br />installed on the BMC. The controller monitors expiry and renews when needed.<br /> |
 | `Failed` | BMCCertificateStateFailed means the last operation failed. The controller will<br />retry on the next reconcile.<br /> |
 

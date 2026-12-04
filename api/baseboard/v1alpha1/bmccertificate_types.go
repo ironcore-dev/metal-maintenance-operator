@@ -25,6 +25,10 @@ const (
 	// the controller is installing it on the BMC.
 	BMCCertificateStateInstalling BMCCertificateState = "Installing"
 
+	// BMCCertificateStateResetting means the certificate has been installed and the
+	// controller is waiting for the BMC manager reset to complete so the new cert takes effect.
+	BMCCertificateStateResetting BMCCertificateState = "Resetting"
+
 	// BMCCertificateStateIssued means the signed certificate has been successfully
 	// installed on the BMC. The controller monitors expiry and renews when needed.
 	BMCCertificateStateIssued BMCCertificateState = "Issued"

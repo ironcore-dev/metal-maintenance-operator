@@ -14,6 +14,7 @@ import (
 
 	"github.com/ironcore-dev/controller-utils/conditionutils"
 	baseboardv1alpha1 "github.com/ironcore-dev/metal-maintenance-operator/api/baseboard/v1alpha1"
+	"github.com/ironcore-dev/metal-maintenance-operator/internal/utils"
 	metalv1alpha1 "github.com/ironcore-dev/metal-operator/api/v1alpha1"
 	"github.com/ironcore-dev/metal-operator/bmc"
 	"github.com/ironcore-dev/metal-operator/pkg/bmcutils"
@@ -124,6 +125,8 @@ func (r *BMCCertificateReconciler) ensureStateTransition(ctx context.Context, bm
 		return r.handleCSRCreatedState(ctx, bmcCert)
 	case baseboardv1alpha1.BMCCertificateStateInstalling:
 		return r.handleInstallingState(ctx, bmcCert)
+	case baseboardv1alpha1.BMCCertificateStateResetting:
+		return r.handleResettingState(ctx, bmcCert)
 	case baseboardv1alpha1.BMCCertificateStateIssued:
 		return r.handleIssuedState(ctx, bmcCert)
 	case baseboardv1alpha1.BMCCertificateStateFailed:
@@ -311,15 +314,43 @@ func (r *BMCCertificateReconciler) handleInstallingState(ctx context.Context, bm
 		log.Error(parseErr, "Failed to parse certificate expiry")
 	}
 
-	log.V(1).Info("Installed certificate on BMC", "BMC", bmcObj.Name)
+	log.V(1).Info("Installed certificate on BMC, triggering manager reset", "BMC", bmcObj.Name)
 
-	requeueAfter := r.requeueForExpiry(expiry, bmcCert.Spec.RenewalWindow.Duration)
-	return ctrl.Result{RequeueAfter: requeueAfter}, r.patchStatus(ctx, bmcCert, func(s *baseboardv1alpha1.BMCCertificateStatus) {
-		s.State = baseboardv1alpha1.BMCCertificateStateIssued
+	if err := utils.IssueBMCReset(ctx, r.Client, bmcObj); err != nil {
+		log.Error(err, "Failed to issue BMC reset after certificate install", "BMC", bmcObj.Name)
+		// Non-fatal: cert is installed, reset just hasn't been triggered yet. Requeue and retry.
+		return ctrl.Result{RequeueAfter: r.ResyncInterval}, nil
+	}
+
+	return ctrl.Result{RequeueAfter: r.ResyncInterval}, r.patchStatus(ctx, bmcCert, func(s *baseboardv1alpha1.BMCCertificateStatus) {
+		s.State = baseboardv1alpha1.BMCCertificateStateResetting
 		if expiry != nil {
 			t := metav1.NewTime(*expiry)
 			s.CertificateExpiry = &t
 		}
+	})
+}
+
+func (r *BMCCertificateReconciler) handleResettingState(ctx context.Context, bmcCert *baseboardv1alpha1.BMCCertificate) (ctrl.Result, error) {
+	log := ctrl.LoggerFrom(ctx)
+
+	bmcObj, err := r.getBMCForCert(ctx, bmcCert)
+	if err != nil {
+		return ctrl.Result{}, err
+	}
+
+	annotations := bmcObj.GetAnnotations()
+	if annotations != nil {
+		if _, pending := annotations[metalv1alpha1.OperationAnnotation]; pending {
+			log.V(1).Info("BMC reset still pending, requeueing", "BMC", bmcObj.Name)
+			return ctrl.Result{RequeueAfter: r.ResyncInterval}, nil
+		}
+	}
+
+	log.V(1).Info("BMC reset complete, certificate is active", "BMC", bmcObj.Name)
+	requeueAfter := r.requeueForExpiry(&bmcCert.Status.CertificateExpiry.Time, bmcCert.Spec.RenewalWindow.Duration)
+	return ctrl.Result{RequeueAfter: requeueAfter}, r.patchStatus(ctx, bmcCert, func(s *baseboardv1alpha1.BMCCertificateStatus) {
+		s.State = baseboardv1alpha1.BMCCertificateStateIssued
 	})
 }
 
