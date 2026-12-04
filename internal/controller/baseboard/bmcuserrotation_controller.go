@@ -205,6 +205,14 @@ func (r *BMCUserRotationReconciler) rotateWithClient(ctx context.Context, rotati
 	var secret *metalv1alpha1.BMCSecret
 	var newPassword string
 
+	// For FactoryBootstrap rotations the target account is the factory user, not the
+	// operator user. Use FactoryUserName when set so both the BMC write and the
+	// connection test operate on the correct account.
+	targetUserName := user.Spec.UserName
+	if rotation.Spec.FactoryUserName != "" {
+		targetUserName = rotation.Spec.FactoryUserName
+	}
+
 	// Reuse a previously generated secret on retries so we never have two
 	// outstanding passwords after a partial failure: if NewSecretRef is already
 	// set the BMC password was already changed in a prior attempt.
@@ -243,19 +251,23 @@ func (r *BMCUserRotationReconciler) rotateWithClient(ctx context.Context, rotati
 			return ctrl.Result{}, fmt.Errorf("failed to generate new password: %w", err)
 		}
 
-		newSecret := &metalv1alpha1.BMCSecret{
-			ObjectMeta: metav1.ObjectMeta{
-				GenerateName: user.Name,
-				Labels: map[string]string{
-					rotationNameLabel: rotation.Name,
+		newSecretLabels := map[string]string{
+				rotationNameLabel: rotation.Name,
+			}
+			if rotation.Spec.FactoryUserName != "" {
+				newSecretLabels[credentialRoleLabel] = credentialRoleBreakGlass
+			}
+			newSecret := &metalv1alpha1.BMCSecret{
+				ObjectMeta: metav1.ObjectMeta{
+					GenerateName: user.Name,
+					Labels:       newSecretLabels,
 				},
-			},
-			Data: map[string][]byte{
-				metalv1alpha1.BMCSecretUsernameKeyName: []byte(user.Spec.UserName),
-				metalv1alpha1.BMCSecretPasswordKeyName: []byte(newPassword),
-			},
-			Immutable: new(true),
-		}
+				Data: map[string][]byte{
+					metalv1alpha1.BMCSecretUsernameKeyName: []byte(targetUserName),
+					metalv1alpha1.BMCSecretPasswordKeyName: []byte(newPassword),
+				},
+				Immutable: new(true),
+			}
 		if err := controllerutil.SetControllerReference(user, newSecret, r.Scheme); err != nil {
 			return ctrl.Result{}, fmt.Errorf("failed to set controller reference on BMCSecret: %w", err)
 		}
@@ -273,10 +285,12 @@ func (r *BMCUserRotationReconciler) rotateWithClient(ctx context.Context, rotati
 		}
 	}
 
-	if err := bmcClient.CreateOrUpdateAccount(ctx, user.Spec.UserName, user.Spec.RoleID, newPassword, true); err != nil {
+	if err := bmcClient.CreateOrUpdateAccount(ctx, targetUserName, user.Spec.RoleID, newPassword, true); err != nil {
 		return ctrl.Result{}, fmt.Errorf("failed to update BMC account password: %w", err)
 	}
 
+	// bmcConnectionTest opens a new session using the secret's own username/password,
+	// so passing the factory-user secret here correctly tests the factory account.
 	invalidCredentials, err := r.bmcConnectionTest(ctx, secret, bmcObj)
 	if err != nil {
 		if errors.Is(err, errBMCUnreachable) {
@@ -288,27 +302,38 @@ func (r *BMCUserRotationReconciler) rotateWithClient(ctx context.Context, rotati
 	}
 	if invalidCredentials {
 		// The BMC password was already changed and NewSecretRef is persisted.
-		// Increment the retry counter and fail once the maximum is reached to
-		// avoid an unbounded retry loop (e.g. due to a bad-character password).
+		// Increment the retry counter.
 		rotBase := rotation.DeepCopy()
 		rotation.Status.ConnectionTestRetries++
 		if err := r.Status().Patch(ctx, rotation, client.MergeFrom(rotBase)); err != nil {
 			return ctrl.Result{}, fmt.Errorf("failed to increment ConnectionTestRetries: %w", err)
 		}
-		if int(rotation.Status.ConnectionTestRetries) >= r.maxRetries() {
-			log := ctrl.LoggerFrom(ctx)
-			log.Info("Connection test failed too many times; marking rotation as Failed",
-				"retries", rotation.Status.ConnectionTestRetries)
-			return ctrl.Result{}, r.setFailed(ctx, rotation, fmt.Sprintf("connection test failed after %d retries", rotation.Status.ConnectionTestRetries))
+		// For FactoryBootstrap rotations the original credential is preserved in the
+		// break-glass secret (OriginalFactorySecretRef), so it is always recoverable.
+		// Retry indefinitely rather than declaring the factory account credential lost.
+		if rotation.Status.TriggerReason != baseboardv1alpha1.BMCUserRotationTriggerFactoryBootstrap {
+			if int(rotation.Status.ConnectionTestRetries) >= r.maxRetries() {
+				log := ctrl.LoggerFrom(ctx)
+				log.Info("Connection test failed too many times; marking rotation as Failed",
+					"retries", rotation.Status.ConnectionTestRetries)
+				return ctrl.Result{}, r.setFailed(ctx, rotation, fmt.Sprintf("connection test failed after %d retries", rotation.Status.ConnectionTestRetries))
+			}
 		}
 		log := ctrl.LoggerFrom(ctx)
 		log.Info("New credential rejected by BMC during connection test; will retry",
-			"retries", rotation.Status.ConnectionTestRetries, "maxRetries", r.maxRetries())
+			"retries", rotation.Status.ConnectionTestRetries, "maxRetries", r.maxRetries(),
+			"factoryBootstrap", rotation.Status.TriggerReason == baseboardv1alpha1.BMCUserRotationTriggerFactoryBootstrap)
 		return ctrl.Result{RequeueAfter: r.ResyncInterval}, nil
 	}
 
-	if err := r.promoteCredential(ctx, user, secret, bmcObj); err != nil {
-		return ctrl.Result{}, err
+	// For FactoryBootstrap rotations the new credential belongs to the factory account,
+	// not the OperatorAdmin. Do not promote it into the BMCUser's credential chain or
+	// BMC.Spec.BMCSecretRef — the BMCUserSet controller handles labelling/cleanup via
+	// completeFactoryRotation once the rotation phase reaches Succeeded.
+	if rotation.Spec.FactoryUserName == "" {
+		if err := r.promoteCredential(ctx, user, secret, bmcObj); err != nil {
+			return ctrl.Result{}, err
+		}
 	}
 
 	now := metav1.Now()

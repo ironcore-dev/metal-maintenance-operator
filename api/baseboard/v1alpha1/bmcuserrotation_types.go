@@ -42,6 +42,13 @@ type BMCUserRotationSpec struct {
 	// +kubebuilder:validation:Enum=DualAccount;SingleAccount
 	// +required
 	Type RotationStrategy `json:"type"`
+
+	// FactoryUserName, when non-empty, identifies the factory/vendor account this
+	// rotation targets. The rotation controller changes this account's password
+	// rather than the owner BMCUser's password, and runs the connection test as
+	// this user. Set only for TriggerReason=FactoryBootstrap rotations.
+	// +optional
+	FactoryUserName string `json:"factoryUserName,omitempty"`
 }
 
 // BMCUserRotationStatus defines the observed state of BMCUserRotation.
