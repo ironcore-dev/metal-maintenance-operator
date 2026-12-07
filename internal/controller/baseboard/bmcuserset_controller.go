@@ -989,17 +989,6 @@ func (r *BMCUserSetReconciler) allOperatorAdminsProven(users []baseboardv1alpha1
 	return true
 }
 
-func (r *BMCUserSetReconciler) findFactoryRotation(list *baseboardv1alpha1.BMCUserRotationList, adminName string) *baseboardv1alpha1.BMCUserRotation {
-	for i := range list.Items {
-		rot := &list.Items[i]
-		if rot.Spec.BMCUserRef.Name == adminName &&
-			rot.Status.TriggerReason == baseboardv1alpha1.BMCUserRotationTriggerFactoryBootstrap {
-			return rot
-		}
-	}
-	return nil
-}
-
 func (r *BMCUserSetReconciler) findFactoryRotationForUser(list *baseboardv1alpha1.BMCUserRotationList, adminName, factoryUserName string) *baseboardv1alpha1.BMCUserRotation {
 	for i := range list.Items {
 		rot := &list.Items[i]

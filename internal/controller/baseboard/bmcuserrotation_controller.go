@@ -252,22 +252,22 @@ func (r *BMCUserRotationReconciler) rotateWithClient(ctx context.Context, rotati
 		}
 
 		newSecretLabels := map[string]string{
-				rotationNameLabel: rotation.Name,
-			}
-			if rotation.Spec.FactoryUserName != "" {
-				newSecretLabels[credentialRoleLabel] = credentialRoleBreakGlass
-			}
-			newSecret := &metalv1alpha1.BMCSecret{
-				ObjectMeta: metav1.ObjectMeta{
-					GenerateName: user.Name,
-					Labels:       newSecretLabels,
-				},
-				Data: map[string][]byte{
-					metalv1alpha1.BMCSecretUsernameKeyName: []byte(targetUserName),
-					metalv1alpha1.BMCSecretPasswordKeyName: []byte(newPassword),
-				},
-				Immutable: new(true),
-			}
+			rotationNameLabel: rotation.Name,
+		}
+		if rotation.Spec.FactoryUserName != "" {
+			newSecretLabels[credentialRoleLabel] = credentialRoleBreakGlass
+		}
+		newSecret := &metalv1alpha1.BMCSecret{
+			ObjectMeta: metav1.ObjectMeta{
+				GenerateName: user.Name,
+				Labels:       newSecretLabels,
+			},
+			Data: map[string][]byte{
+				metalv1alpha1.BMCSecretUsernameKeyName: []byte(targetUserName),
+				metalv1alpha1.BMCSecretPasswordKeyName: []byte(newPassword),
+			},
+			Immutable: new(true),
+		}
 		if err := controllerutil.SetControllerReference(user, newSecret, r.Scheme); err != nil {
 			return ctrl.Result{}, fmt.Errorf("failed to set controller reference on BMCSecret: %w", err)
 		}
