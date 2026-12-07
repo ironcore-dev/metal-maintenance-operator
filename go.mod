@@ -14,7 +14,7 @@ require (
 	github.com/onsi/gomega v1.44.0
 	github.com/prometheus/client_golang v1.25.0
 	github.com/safchain/ethtool v0.7.0
-	github.com/siderolabs/go-smbios v0.3.4
+	github.com/siderolabs/go-smbios v0.3.5
 	github.com/spf13/pflag v1.1.0
 	github.com/stmcginnis/gofish v0.28.0
 	go.yaml.in/yaml/v3 v3.0.6
