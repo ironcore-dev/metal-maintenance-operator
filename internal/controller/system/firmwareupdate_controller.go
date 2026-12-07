@@ -1097,9 +1097,7 @@ func (r *FirmwareUpdateReconciler) enqueueFirmwareUpdateByServerRefs(ctx context
 	host := obj.(*metalv1alpha1.Server)
 
 	// don't requeue if host in wrong state
-	if host.Status.State == metalv1alpha1.ServerStateDiscovery ||
-		host.Status.State == metalv1alpha1.ServerStateError ||
-		host.Status.State == metalv1alpha1.ServerStateInitial {
+	if host.Status.State == metalv1alpha1.ServerStateError {
 		return nil
 	}
 
