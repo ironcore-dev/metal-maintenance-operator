@@ -1688,9 +1688,7 @@ func (r *BIOSSettingsReconciler) enqueueBiosSettingsByServerRefs(ctx context.Con
 	server := obj.(*metalv1alpha1.Server)
 	log := ctrl.LoggerFrom(ctx).WithValues("Server", server.Name)
 
-	if server.Status.State == metalv1alpha1.ServerStateDiscovery ||
-		server.Status.State == metalv1alpha1.ServerStateError ||
-		server.Status.State == metalv1alpha1.ServerStateInitial {
+	if server.Status.State == metalv1alpha1.ServerStateError {
 		return nil
 	}
 
