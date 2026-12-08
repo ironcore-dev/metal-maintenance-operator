@@ -26,8 +26,15 @@ rules:
   - update
   - watch
 - apiGroups:
+  - authorization.k8s.io
+  resources:
+  - subjectaccessreviews
+  verbs:
+  - create
+- apiGroups:
   - baseboard.metal.ironcore.dev
   resources:
+  - bmccertificates
   - bmcsettings
   - bmcsettingssets
   - bmcuserrotations
@@ -46,6 +53,7 @@ rules:
 - apiGroups:
   - baseboard.metal.ironcore.dev
   resources:
+  - bmccertificates/finalizers
   - bmcsettings/finalizers
   - bmcsettingssets/finalizers
   - bmcusers/finalizers
@@ -57,6 +65,7 @@ rules:
 - apiGroups:
   - baseboard.metal.ironcore.dev
   resources:
+  - bmccertificates/status
   - bmcsettings/status
   - bmcsettingssets/status
   - bmcuserrotations/status
@@ -80,6 +89,25 @@ rules:
   - patch
   - update
   - watch
+- apiGroups:
+  - certificates.k8s.io
+  resources:
+  - certificatesigningrequests
+  verbs:
+  - create
+  - delete
+  - get
+  - list
+  - patch
+  - update
+  - watch
+- apiGroups:
+  - certificates.k8s.io
+  resources:
+  - certificatesigningrequests/approval
+  - certificatesigningrequests/status
+  verbs:
+  - update
 - apiGroups:
   - discovery.metal.ironcore.dev
   resources:
