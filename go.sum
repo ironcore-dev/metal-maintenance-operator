@@ -111,6 +111,8 @@ github.com/ironcore-dev/controller-utils v0.15.1 h1:m7ucpzQgMYBF8adnPTesmJ5Ca2ls
 github.com/ironcore-dev/controller-utils v0.15.1/go.mod h1:E/3nSv9TxRtSGpejWMwLTxbb9fknTcPhcA8moHXa0sY=
 github.com/ironcore-dev/metal-operator v0.8.1-0.20261027090827-a4276fd5b842 h1:SoJApml2VYyc+clboOuYJ+FYV8M1AEpbhGMhNpy6Jw8=
 github.com/ironcore-dev/metal-operator v0.8.1-0.20261027090827-a4276fd5b842/go.mod h1:826epd/RRmB9pHjyhXYEb3VvGBkj2FWFwtK7ZhYw03E=
+github.com/ironcore-dev/metal-operator v0.8.1-0.20261208140426-a367f4153a6b h1:Y5OpQ9+HrIFTk6gmHi57tpGOLcgeQDsCTcAHy+gamqo=
+github.com/ironcore-dev/metal-operator v0.8.1-0.20261208140426-a367f4153a6b/go.mod h1:JwOmx2ojC8vNIcapLAW3kUop326CRHal/NylLJZJvXg=
 github.com/jaypipes/ghw v0.27.0 h1:Dc4jm3TwQGCW1VXkKmthTxNU0vIeoJ/UUsdRugKjRSc=
 github.com/jaypipes/ghw v0.27.0/go.mod h1:Qk3UjdH8Xu/OiVyb/eDJqnDsUc+awHU75y23ErZU33s=
 github.com/jaypipes/pcidb v1.1.1 h1:QmPhpsbmmnCwZmHeYAATxEaoRuiMAJusKYkUncMC0ro=

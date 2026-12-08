@@ -1,6 +1,6 @@
 module github.com/ironcore-dev/metal-maintenance-operator
 
-go 1.26.3
+go 1.27.0
 
 require (
 	github.com/HewlettPackard/oneview-golang v11.5.0+incompatible
@@ -8,7 +8,7 @@ require (
 	github.com/golang-jwt/jwt/v5 v5.3.1
 	github.com/google/uuid v1.6.0
 	github.com/ironcore-dev/controller-utils v0.15.1
-	github.com/ironcore-dev/metal-operator v0.8.1-0.20261027090827-a4276fd5b842
+	github.com/ironcore-dev/metal-operator v0.8.1-0.20261208140426-a367f4153a6b
 	github.com/jaypipes/ghw v0.27.0
 	github.com/onsi/ginkgo/v2 v2.34.0
 	github.com/onsi/gomega v1.44.0
@@ -118,5 +118,4 @@ require (
 	sigs.k8s.io/json v0.0.0-20250730193827-2d320260d730 // indirect
 	sigs.k8s.io/randfill v1.0.0 // indirect
 	sigs.k8s.io/structured-merge-diff/v6 v6.4.2 // indirect
-	sigs.k8s.io/yaml v1.6.0 // indirect
 )
