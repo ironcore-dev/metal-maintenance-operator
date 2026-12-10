@@ -152,6 +152,15 @@ type BMCCertificateStatus struct {
 // +kubebuilder:printcolumn:name="Age",type=date,JSONPath=`.metadata.creationTimestamp`
 
 // BMCCertificate is the Schema for the bmccertificates API.
+// Only BMCs whose vendor implements bmc.CertificateManager (currently Fujitsu iRMC)
+// are supported; the controller moves to Failed for all other manufacturers.
+//
+// Key-generation note: Fujitsu iRMC does not support BMC-side RSA key generation
+// via the standard Redfish CertificateService GenerateCSR action. The controller
+// therefore generates the key pair locally and stores the private key temporarily in
+// a Kubernetes Secret (see status.privateKeySecretName). The Secret is deleted once
+// the certificate is successfully installed. This is an explicit exception to the
+// usual expectation that private keys are generated and stored on the BMC hardware.
 type BMCCertificate struct {
 	metav1.TypeMeta   `json:",inline"`
 	metav1.ObjectMeta `json:"metadata,omitempty"`
