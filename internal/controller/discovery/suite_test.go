@@ -1,4 +1,4 @@
-// SPDX-FileCopyrightText: 2026 SAP SE or an SAP affiliate company and IronCore contributors
+// SPDX-FileCopyrightText: 2026 Contributors to the IronCore project
 // SPDX-License-Identifier: Apache-2.0
 
 package discovery
@@ -106,7 +106,7 @@ func SetupTest() *corev1.Namespace {
 		})
 		Expect(err).ToNot(HaveOccurred())
 
-		testRegistry = registry.NewServer(GinkgoLogr, ":0")
+		testRegistry = registry.NewServer(GinkgoLogr, ":0", nil)
 		Expect((&ServerDiscoveryReconciler{
 			Client:             k8sManager.GetClient(),
 			Scheme:             k8sManager.GetScheme(),

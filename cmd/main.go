@@ -1,9 +1,10 @@
-// SPDX-FileCopyrightText: SAP SE or an SAP affiliate company and IronCore contributors
+// SPDX-FileCopyrightText: Contributors to the IronCore project
 // SPDX-License-Identifier: Apache-2.0
 
 package main
 
 import (
+	"bytes"
 	"context"
 	"crypto/tls"
 	"flag"
@@ -56,6 +57,7 @@ import (
 	vendorconsolectrl "github.com/ironcore-dev/metal-maintenance-operator/internal/controller/vendorconsole"
 	"github.com/ironcore-dev/metal-maintenance-operator/internal/indexers"
 	"github.com/ironcore-dev/metal-maintenance-operator/internal/metrics"
+	"github.com/ironcore-dev/metal-maintenance-operator/internal/token"
 	utils "github.com/ironcore-dev/metal-maintenance-operator/internal/utils"
 	webhookbaseboardv1alpha1 "github.com/ironcore-dev/metal-maintenance-operator/internal/webhook/baseboard/v1alpha1"
 	webhooksystemv1alpha1 "github.com/ironcore-dev/metal-maintenance-operator/internal/webhook/system/v1alpha1"
@@ -114,6 +116,8 @@ func main() {
 	var registryResyncInterval time.Duration
 	var reportBaseURL string
 	var sanitizedServerAddress string
+	var sanitizationTokenExpiry time.Duration
+	var discoveryTokenExpiry time.Duration
 	var managerNamespace string
 	var configMapCacheNamespaces string
 	var secretCacheNamespaces string
@@ -184,6 +188,12 @@ func main() {
 	flag.StringVar(&sanitizedServerAddress, "sanitized-server-address", ":8082",
 		"Address the sanitization callback HTTP server binds to. "+
 			"Sanitizers running on bare metal POST here to report completion.")
+	flag.DurationVar(&sanitizationTokenExpiry, "sanitization-token-expiry", 24*time.Hour,
+		"How long a sanitization JWT token is valid. "+
+			"Must exceed the longest expected sanitization (wipe) duration.")
+	flag.DurationVar(&discoveryTokenExpiry, "discovery-token-expiry", 10*time.Minute,
+		"How long a discovery JWT token is valid. "+
+			"Should be longer than the maximum expected discovery boot duration.")
 	flag.StringVar(&managerNamespace, "manager-namespace", "",
 		"Namespace the manager runs in (used for BMC/BIOS controller secrets and boot configs).")
 	flag.StringVar(&configMapCacheNamespaces, "configmap-cache-namespaces", "",
@@ -454,6 +464,39 @@ func main() {
 		os.Exit(1)
 	}
 
+	accessor := conditionutils.NewAccessor(conditionutils.AccessorOptions{})
+	bmcOpts := metalv1alpha1bmc.Options{
+		BasicAuth:            true,
+		PowerPollingInterval: 5 * time.Second,
+		PowerPollingTimeout:  2 * time.Minute,
+	}
+	protocol := metalv1alpha1.ProtocolScheme(defaultProtocol)
+
+	const hmacKeyName = "metal-maintenance-operator-hmac-key"
+	const sanitizationSigningKeyName = "metal-maintenance-operator-sanitization-signing-key"
+	bootstrapClient, err := client.New(mgr.GetConfig(), client.Options{Scheme: mgr.GetScheme()})
+	if err != nil {
+		setupLog.Error(err, "Failed to create bootstrap client for HMAC signing key")
+		os.Exit(1)
+	}
+	hmacKey, err := utils.EnsureHMACKey(context.Background(), bootstrapClient, managerNamespace, hmacKeyName)
+	if err != nil {
+		setupLog.Error(err, "Failed to ensure HMAC signing key")
+		os.Exit(1)
+	}
+	sanitizationSigningKey, err := utils.EnsureSigningKey(
+		context.Background(), bootstrapClient, managerNamespace, sanitizationSigningKeyName)
+	if err != nil {
+		setupLog.Error(err, "Failed to ensure sanitization signing key")
+		os.Exit(1)
+	}
+	discoverySigningKey, err := utils.EnsureSigningKey(
+		context.Background(), bootstrapClient, managerNamespace, token.DiscoveryTokenSigningSecretName)
+	if err != nil {
+		setupLog.Error(err, "Failed to ensure discovery signing key")
+		os.Exit(1)
+	}
+
 	if err = (&vendorconsolectrl.ConsoleReconciler{
 		Client: mgr.GetClient(),
 		Scheme: mgr.GetScheme(),
@@ -463,7 +506,7 @@ func main() {
 	}
 
 	if enableDiscovery {
-		registryServer := registry.NewServer(ctrl.Log.WithName("registry"), registryBindAddress)
+		registryServer := registry.NewServer(ctrl.Log.WithName("registry"), registryBindAddress, discoverySigningKey)
 		if err := mgr.Add(registryServer); err != nil {
 			setupLog.Error(err, "Unable to add registry server runnable")
 			os.Exit(1)
@@ -480,8 +523,14 @@ func main() {
 				EnableSSH:    probeEnableSSH,
 				EnablePasswd: probeEnablePasswd,
 				User:         probeUser,
+				SigningKey:   discoverySigningKey,
+				TokenExpiry:  discoveryTokenExpiry,
 				NTPServers:   probeNTPServers,
 			}).Ignition,
+			IgnitionSecretNeedsUpdate: func(secret *corev1.Secret) bool {
+				return len(discoverySigningKey) > 0 &&
+					!bytes.Contains(secret.Data["ignition"], []byte("--registry-token="))
+			},
 			Registry:           registryServer,
 			RegistryDataMaxAge: registryDataMaxAge,
 			ResyncInterval:     registryResyncInterval,
@@ -498,8 +547,12 @@ func main() {
 		SanitizationNamespace:   sanitizationNamespace,
 		SanitizationImage:       sanitizationImage,
 		SanitizationTolerations: sanitizationTolerations,
+		SigningKey:              sanitizationSigningKey,
+		TokenExpiry:             sanitizationTokenExpiry,
 		SanitizationIgnitionProvider: (&ignition.SanitizationProvider{
 			ReportBaseURL: reportBaseURL,
+			SigningKey:    sanitizationSigningKey,
+			TokenExpiry:   sanitizationTokenExpiry,
 		}).Ignition,
 	}).SetupWithManager(mgr); err != nil {
 		setupLog.Error(err, "Unable to create ServerSanitization controller")
@@ -510,6 +563,7 @@ func main() {
 		Client:                mgr.GetClient(),
 		SanitizationNamespace: sanitizationNamespace,
 		Address:               sanitizedServerAddress,
+		SigningKey:            sanitizationSigningKey,
 	}).SetupWithManager(mgr); err != nil {
 		setupLog.Error(err, "Unable to create Sanitized handler")
 		os.Exit(1)
@@ -538,26 +592,6 @@ func main() {
 		ResyncInterval: resyncInterval,
 	}).SetupWithManager(mgr); err != nil {
 		setupLog.Error(err, "Unable to create ServerMaintenance controller")
-		os.Exit(1)
-	}
-
-	accessor := conditionutils.NewAccessor(conditionutils.AccessorOptions{})
-	bmcOpts := metalv1alpha1bmc.Options{
-		BasicAuth:            true,
-		PowerPollingInterval: 5 * time.Second,
-		PowerPollingTimeout:  2 * time.Minute,
-	}
-	protocol := metalv1alpha1.ProtocolScheme(defaultProtocol)
-
-	const hmacKeyName = "metal-maintenance-operator-hmac-key"
-	bootstrapClient, err := client.New(mgr.GetConfig(), client.Options{Scheme: mgr.GetScheme()})
-	if err != nil {
-		setupLog.Error(err, "Failed to create bootstrap client for HMAC signing key")
-		os.Exit(1)
-	}
-	hmacKey, err := utils.EnsureHMACKey(context.Background(), bootstrapClient, managerNamespace, hmacKeyName)
-	if err != nil {
-		setupLog.Error(err, "Failed to ensure HMAC signing key")
 		os.Exit(1)
 	}
 

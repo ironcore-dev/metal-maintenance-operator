@@ -1,4 +1,4 @@
-// SPDX-FileCopyrightText: 2026 SAP SE or an SAP affiliate company and IronCore contributors
+// SPDX-FileCopyrightText: 2026 Contributors to the IronCore project
 // SPDX-License-Identifier: Apache-2.0
 
 package discovery
@@ -34,9 +34,15 @@ type ServerDiscoveryReconciler struct {
 	DiscoveryNamespace string
 	ProbeOSImage       string
 	IgnitionProvider   func(ctx context.Context, server *metalv1alpha1.Server) ([]byte, *ignition.Credentials, error)
-	Registry           *registry.RegistryServer
-	RegistryDataMaxAge time.Duration
-	ResyncInterval     time.Duration
+	// IgnitionSecretNeedsUpdate, when non-nil, is called for existing ignition
+	// Secrets to decide whether the ignition must be regenerated (e.g. a JWT
+	// signing key was added after the Secret was first created).  Credentials
+	// are regenerated alongside the ignition because they are embedded in it.
+	// When nil every existing Secret is kept as-is.
+	IgnitionSecretNeedsUpdate func(secret *corev1.Secret) bool
+	Registry                  *registry.RegistryServer
+	RegistryDataMaxAge        time.Duration
+	ResyncInterval            time.Duration
 }
 
 // +kubebuilder:rbac:groups=metal.ironcore.dev,resources=servers,verbs=get;list;watch;update;patch
@@ -161,9 +167,11 @@ func (r *ServerDiscoveryReconciler) getOrCreateDiscoveryClaim(
 					!metav1.IsControlledBy(secret, server) && (!claimExists || !metav1.IsControlledBy(secret, discoveryClaim)) {
 					return fmt.Errorf("ignition secret %s has a different controller", client.ObjectKeyFromObject(secret))
 				}
-				// Secret already exists: ignition and credentials are immutable after creation.
-				// Re-rendering would generate new credentials that diverge from the stored ones.
-				return nil
+				// Skip regeneration unless the caller signals the secret is stale
+				// (e.g. a JWT signing key was added after first creation).
+				if r.IgnitionSecretNeedsUpdate == nil || !r.IgnitionSecretNeedsUpdate(secret) {
+					return nil
+				}
 			}
 
 			ignitionData, creds, err := r.IgnitionProvider(ctx, server)

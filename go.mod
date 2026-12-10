@@ -5,6 +5,7 @@ go 1.26.3
 require (
 	github.com/HewlettPackard/oneview-golang v11.5.0+incompatible
 	github.com/go-logr/logr v1.4.4
+	github.com/golang-jwt/jwt/v5 v5.3.1
 	github.com/google/uuid v1.6.0
 	github.com/ironcore-dev/controller-utils v0.15.1
 	github.com/ironcore-dev/metal-operator v0.8.1-0.20261027090827-a4276fd5b842
@@ -13,9 +14,9 @@ require (
 	github.com/onsi/gomega v1.44.0
 	github.com/prometheus/client_golang v1.25.0
 	github.com/safchain/ethtool v0.7.0
-	github.com/siderolabs/go-smbios v0.3.4
+	github.com/siderolabs/go-smbios v0.3.5
 	github.com/spf13/pflag v1.1.0
-	github.com/stmcginnis/gofish v0.27.0
+	github.com/stmcginnis/gofish v0.28.0
 	go.yaml.in/yaml/v3 v3.0.6
 	golang.org/x/crypto v0.59.0
 	k8s.io/api v0.37.0

@@ -1,4 +1,4 @@
-// SPDX-FileCopyrightText: SAP SE or an SAP affiliate company and IronCore contributors
+// SPDX-FileCopyrightText: Contributors to the IronCore project
 // SPDX-License-Identifier: Apache-2.0
 
 package maintenance
@@ -506,9 +506,6 @@ func (r *ServerMaintenanceReconciler) enqueueMaintenanceByServerRefs() handler.E
 		}
 
 		var req []reconcile.Request
-		if server.Status.State == metalv1alpha1.ServerStateInitial {
-			return nil
-		}
 
 		if owner, ok := server.GetAnnotations()[controllerutils.ServerMaintenanceOwnerAnnotation]; ok {
 			if ns, name, found := strings.Cut(owner, "/"); found {
