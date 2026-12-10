@@ -1,4 +1,4 @@
-// SPDX-FileCopyrightText: 2026 SAP SE or an SAP affiliate company and IronCore contributors
+// SPDX-FileCopyrightText: 2026 Contributors to the IronCore project
 // SPDX-License-Identifier: Apache-2.0
 
 package system
@@ -250,13 +250,37 @@ func (r *FirmwareUpdateReconciler) cleanupCompletionCondition(ctx context.Contex
 
 func (r *FirmwareUpdateReconciler) cleanupServerMaintenanceReferences(ctx context.Context, fw *systemv1alpha1.FirmwareUpdate) error {
 	log := ctrl.LoggerFrom(ctx)
-	if fw.Status.ServerMaintenanceRef == nil {
-		return nil
+
+	var serverMaintenance *maintenancev1alpha1.ServerMaintenance
+	var err error
+	if fw.Status.ServerMaintenanceRef != nil {
+		serverMaintenance, err = r.getServerMaintenanceForRef(ctx, fw.Status.ServerMaintenanceRef)
+		if err != nil && !apierrors.IsNotFound(err) {
+			return fmt.Errorf("failed to get referred ServerMaintenance: %w", err)
+		}
+	} else {
+		// No ref in status: an SM may still exist under the conventional name
+		// (fw.Name) if the ref was lost due to a transient patch failure or the
+		// self-heal path in requestServerMaintenance clearing a stale ref.
+		sm := &maintenancev1alpha1.ServerMaintenance{}
+		err = r.Get(ctx, client.ObjectKey{Namespace: fw.Namespace, Name: fw.Name}, sm)
+		if err != nil && !apierrors.IsNotFound(err) {
+			return fmt.Errorf("failed to look up ServerMaintenance by name: %w", err)
+		}
+		if err == nil {
+			serverMaintenance = sm
+		}
 	}
 
-	serverMaintenance, err := r.getServerMaintenanceForRef(ctx, fw.Status.ServerMaintenanceRef)
-	if err != nil && !apierrors.IsNotFound(err) {
-		return fmt.Errorf("failed to get referred ServerMaintenance: %w", err)
+	if apierrors.IsNotFound(err) {
+		// SM is already gone; clear any stale ref.
+		if fw.Status.ServerMaintenanceRef != nil {
+			log.V(1).Info("ServerMaintenance already gone, cleaning up ref")
+			if err := r.patchServerMaintenanceRef(ctx, fw, nil); err != nil {
+				return fmt.Errorf("failed to clean up serverMaintenance ref in FirmwareUpdate status: %w", err)
+			}
+		}
+		return nil
 	}
 
 	if serverMaintenance.DeletionTimestamp.IsZero() {
@@ -270,9 +294,8 @@ func (r *FirmwareUpdateReconciler) cleanupServerMaintenanceReferences(ctx contex
 		}
 	}
 
-	// Remove the reference if the object is gone.
-	if apierrors.IsNotFound(err) || err == nil {
-		log.V(1).Info("Cleaning up ServerMaintenance ref in FirmwareUpdate as the object is gone")
+	if fw.Status.ServerMaintenanceRef != nil {
+		log.V(1).Info("Cleaning up ServerMaintenance ref in FirmwareUpdate status")
 		if err := r.patchServerMaintenanceRef(ctx, fw, nil); err != nil {
 			return fmt.Errorf("failed to clean up serverMaintenance ref in FirmwareUpdate status: %w", err)
 		}
@@ -854,7 +877,7 @@ func (r *FirmwareUpdateReconciler) getServerMaintenanceForRef(ctx context.Contex
 	}
 
 	serverMaintenance := &maintenancev1alpha1.ServerMaintenance{}
-	if err := r.Get(ctx, client.ObjectKey{Name: serverMaintenanceRef.Name, Namespace: r.ManagerNamespace}, serverMaintenance); err != nil {
+	if err := r.Get(ctx, client.ObjectKey{Name: serverMaintenanceRef.Name, Namespace: serverMaintenanceRef.Namespace}, serverMaintenance); err != nil {
 		return serverMaintenance, err
 	}
 
@@ -1107,9 +1130,7 @@ func (r *FirmwareUpdateReconciler) enqueueFirmwareUpdateByServerRefs(ctx context
 	host := obj.(*metalv1alpha1.Server)
 
 	// don't requeue if host in wrong state
-	if host.Status.State == metalv1alpha1.ServerStateDiscovery ||
-		host.Status.State == metalv1alpha1.ServerStateError ||
-		host.Status.State == metalv1alpha1.ServerStateInitial {
+	if host.Status.State == metalv1alpha1.ServerStateError {
 		return nil
 	}
 

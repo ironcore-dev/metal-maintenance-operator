@@ -1,4 +1,4 @@
-// SPDX-FileCopyrightText: SAP SE or an SAP affiliate company and IronCore contributors
+// SPDX-FileCopyrightText: Contributors to the IronCore project
 // SPDX-License-Identifier: Apache-2.0
 
 package system
@@ -1364,9 +1364,7 @@ func (r *BIOSVersionReconciler) enqueueBiosVersionByServerRefs(ctx context.Conte
 	host := obj.(*metalv1alpha1.Server)
 
 	// don't requeue if host in wrong state
-	if host.Status.State == metalv1alpha1.ServerStateDiscovery ||
-		host.Status.State == metalv1alpha1.ServerStateError ||
-		host.Status.State == metalv1alpha1.ServerStateInitial {
+	if host.Status.State == metalv1alpha1.ServerStateError {
 		return nil
 	}
 

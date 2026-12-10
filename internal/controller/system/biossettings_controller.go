@@ -1,4 +1,4 @@
-// SPDX-FileCopyrightText: SAP SE or an SAP affiliate company and IronCore contributors
+// SPDX-FileCopyrightText: Contributors to the IronCore project
 // SPDX-License-Identifier: Apache-2.0
 
 package system
@@ -1718,9 +1718,7 @@ func (r *BIOSSettingsReconciler) enqueueBiosSettingsByServerRefs(ctx context.Con
 	server := obj.(*metalv1alpha1.Server)
 	log := ctrl.LoggerFrom(ctx).WithValues("Server", server.Name)
 
-	if server.Status.State == metalv1alpha1.ServerStateDiscovery ||
-		server.Status.State == metalv1alpha1.ServerStateError ||
-		server.Status.State == metalv1alpha1.ServerStateInitial {
+	if server.Status.State == metalv1alpha1.ServerStateError {
 		return nil
 	}
 

@@ -1,4 +1,4 @@
-// SPDX-FileCopyrightText: 2026 SAP SE or an SAP affiliate company and IronCore contributors
+// SPDX-FileCopyrightText: 2026 Contributors to the IronCore project
 // SPDX-License-Identifier: Apache-2.0
 
 package probe
@@ -16,11 +16,13 @@ import (
 	"github.com/ironcore-dev/metal-maintenance-operator/internal/registry"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/util/wait"
+	"k8s.io/klog/v2"
 )
 
 type Agent struct {
 	SystemUUID            string
 	RegistryURL           string
+	RegistryToken         string
 	Duration              time.Duration
 	RegistryClientTimeout time.Duration
 	Server                *registry.Server // Pointer to Server for late initialization.
@@ -30,11 +32,12 @@ type Agent struct {
 }
 
 // NewAgent creates a new Agent with the specified system UUID and registry URL.
-func NewAgent(log logr.Logger, systemUUID, registryURL string, duration, registryClientTimeout, LLDPSyncInterval, LLDPSyncDuration time.Duration) *Agent {
+func NewAgent(log logr.Logger, systemUUID, registryURL, registryToken string, duration, registryClientTimeout, LLDPSyncInterval, LLDPSyncDuration time.Duration) *Agent {
 	return &Agent{
 		log:                   log,
 		SystemUUID:            systemUUID,
 		RegistryURL:           registryURL,
+		RegistryToken:         registryToken,
 		Duration:              duration,
 		RegistryClientTimeout: registryClientTimeout,
 		LLDPSyncInterval:      LLDPSyncInterval,
@@ -201,6 +204,7 @@ func (a *Agent) registerServer(ctx context.Context) error {
 			Jitter:   0.1,
 		},
 		func(ctx context.Context) (bool, error) {
+			a.log.Info("Sending registration payload", "uuid", payload.SystemUUID, "timestamp", klog.SafePtr(payload.Data.Timestamp))
 			jsonData, err := json.Marshal(payload)
 			if err != nil {
 				return false, err
@@ -212,6 +216,9 @@ func (a *Agent) registerServer(ctx context.Context) error {
 				return false, err
 			}
 			req.Header.Set("Content-Type", "application/json")
+			if a.RegistryToken != "" {
+				req.Header.Set("Authorization", "Bearer "+a.RegistryToken)
+			}
 			resp, err := c.Do(req)
 			if err != nil {
 				a.log.Error(err, "Failed to post registration data", "url", a.RegistryURL)

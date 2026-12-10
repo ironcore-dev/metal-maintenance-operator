@@ -1,4 +1,4 @@
-// SPDX-FileCopyrightText: 2026 SAP SE or an SAP affiliate company and IronCore contributors
+// SPDX-FileCopyrightText: 2026 Contributors to the IronCore project
 // SPDX-License-Identifier: Apache-2.0
 
 package discovery
@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/ironcore-dev/metal-maintenance-operator/internal/constants"
+	"github.com/ironcore-dev/metal-maintenance-operator/internal/ignition"
 	"github.com/ironcore-dev/metal-maintenance-operator/internal/registry"
 	metalv1alpha1 "github.com/ironcore-dev/metal-operator/api/v1alpha1"
 	corev1 "k8s.io/api/core/v1"
@@ -32,17 +33,23 @@ type ServerDiscoveryReconciler struct {
 	Scheme             *runtime.Scheme
 	DiscoveryNamespace string
 	ProbeOSImage       string
-	IgnitionProvider   func(ctx context.Context, server *metalv1alpha1.Server) ([]byte, error)
-	Registry           *registry.RegistryServer
-	RegistryDataMaxAge time.Duration
-	ResyncInterval     time.Duration
+	IgnitionProvider   func(ctx context.Context, server *metalv1alpha1.Server) ([]byte, *ignition.Credentials, error)
+	// IgnitionSecretNeedsUpdate, when non-nil, is called for existing ignition
+	// Secrets to decide whether the ignition must be regenerated (e.g. a JWT
+	// signing key was added after the Secret was first created).  Credentials
+	// are regenerated alongside the ignition because they are embedded in it.
+	// When nil every existing Secret is kept as-is.
+	IgnitionSecretNeedsUpdate func(secret *corev1.Secret) bool
+	Registry                  *registry.RegistryServer
+	RegistryDataMaxAge        time.Duration
+	ResyncInterval            time.Duration
 }
 
 // +kubebuilder:rbac:groups=metal.ironcore.dev,resources=servers,verbs=get;list;watch;update;patch
 // +kubebuilder:rbac:groups=metal.ironcore.dev,resources=servers/status,verbs=get;update;patch
-// +kubebuilder:rbac:groups=metal.ironcore.dev,resources=serverclaims,verbs=get;list;watch;create;update;patch;delete
+// +kubebuilder:rbac:groups=metal.ironcore.dev,resources=serverclaims,verbs=get;list;watch;create;update;patch;delete;deletecollection
 // +kubebuilder:rbac:groups=discovery.metal.ironcore.dev,resources=metadata,verbs=get;list;watch;create;update;patch;delete
-// +kubebuilder:rbac:groups=core,resources=secrets,verbs=get;list;watch;create;update;patch;delete
+// +kubebuilder:rbac:groups=core,resources=secrets,verbs=get;list;watch;create;update;patch;delete;deletecollection
 
 // Reconcile is part of the main kubernetes reconciliation loop which aims to
 // move the current state of the cluster closer to the desired state.
@@ -144,11 +151,6 @@ func (r *ServerDiscoveryReconciler) getOrCreateDiscoveryClaim(
 
 	ignitionSecretRef := discoveryClaim.Spec.IgnitionSecretRef
 	if r.IgnitionProvider != nil {
-		ignitionData, err := r.IgnitionProvider(ctx, server)
-		if err != nil {
-			return nil, fmt.Errorf("getting server ignition data: %w", err)
-		}
-
 		secret := &corev1.Secret{
 			ObjectMeta: metav1.ObjectMeta{
 				Namespace: r.DiscoveryNamespace,
@@ -156,7 +158,8 @@ func (r *ServerDiscoveryReconciler) getOrCreateDiscoveryClaim(
 			},
 		}
 		_, err = controllerutil.CreateOrPatch(ctx, r.Client, secret, func() error {
-			if secret.ResourceVersion != "" {
+			isNew := secret.ResourceVersion == ""
+			if !isNew {
 				if secret.Labels[constants.DiscoveryForUIDLabel] != string(server.UID) {
 					return fmt.Errorf("ignition secret %s does not belong to server %s", client.ObjectKeyFromObject(secret), server.Name)
 				}
@@ -164,20 +167,40 @@ func (r *ServerDiscoveryReconciler) getOrCreateDiscoveryClaim(
 					!metav1.IsControlledBy(secret, server) && (!claimExists || !metav1.IsControlledBy(secret, discoveryClaim)) {
 					return fmt.Errorf("ignition secret %s has a different controller", client.ObjectKeyFromObject(secret))
 				}
+				// Skip regeneration unless the caller signals the secret is stale
+				// (e.g. a JWT signing key was added after first creation).
+				if r.IgnitionSecretNeedsUpdate == nil || !r.IgnitionSecretNeedsUpdate(secret) {
+					return nil
+				}
 			}
+
+			ignitionData, creds, err := r.IgnitionProvider(ctx, server)
+			if err != nil {
+				return fmt.Errorf("getting server ignition data: %w", err)
+			}
+
 			if secret.Labels == nil {
 				secret.Labels = map[string]string{}
 			}
 			secret.Labels[constants.DiscoveryForUIDLabel] = string(server.UID)
-			if metav1.GetControllerOf(secret) == nil {
-				if err := ctrl.SetControllerReference(server, secret, r.Scheme); err != nil {
-					return err
-				}
+			if err := ctrl.SetControllerReference(server, secret, r.Scheme); err != nil {
+				return err
 			}
 			if secret.Data == nil {
 				secret.Data = map[string][]byte{}
 			}
 			secret.Data["ignition"] = ignitionData
+			secret.Data["format"] = []byte("fcos")
+			if creds != nil {
+				secret.Data["probe-user"] = []byte(creds.User)
+				if len(creds.SSHPublicKey) > 0 {
+					secret.Data["ssh-public-key"] = creds.SSHPublicKey
+					secret.Data["ssh-private-key"] = creds.SSHPrivateKey
+				}
+				if len(creds.Password) > 0 {
+					secret.Data["password"] = creds.Password
+				}
+			}
 			return nil
 		})
 		if err != nil {

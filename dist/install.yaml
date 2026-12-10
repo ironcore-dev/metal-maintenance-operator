@@ -5617,17 +5617,11 @@ rules:
 - apiGroups:
   - ""
   resources:
-  - events
-  verbs:
-  - create
-  - patch
-- apiGroups:
-  - ""
-  resources:
   - secrets
   verbs:
   - create
   - delete
+  - deletecollection
   - get
   - list
   - patch
@@ -5740,18 +5734,24 @@ rules:
 - apiGroups:
   - metal.ironcore.dev
   resources:
-  - bmcs/finalizers
+  - bmcsecrets
+  - serverbootconfigurations
   verbs:
+  - create
+  - delete
+  - get
+  - list
+  - patch
   - update
+  - watch
 - apiGroups:
   - metal.ironcore.dev
   resources:
-  - bmcsecrets
-  - serverbootconfigurations
   - serverclaims
   verbs:
   - create
   - delete
+  - deletecollection
   - get
   - list
   - patch
@@ -6024,25 +6024,6 @@ spec:
     app.kubernetes.io/name: metal-maintenance-operator
     control-plane: controller-manager
 ---
-apiVersion: v1
-kind: Service
-metadata:
-  labels:
-    app.kubernetes.io/managed-by: kustomize
-    app.kubernetes.io/name: metal-maintenance-operator
-    control-plane: controller-manager
-  name: metal-maintenance-operator-controller-manager-telemetry-events
-  namespace: metal-maintenance-operator-system
-spec:
-  ports:
-  - name: events
-    port: 9092
-    protocol: TCP
-    targetPort: events
-  selector:
-    app.kubernetes.io/name: metal-maintenance-operator
-    control-plane: controller-manager
----
 apiVersion: apps/v1
 kind: Deployment
 metadata:
@@ -6094,10 +6075,6 @@ spec:
           initialDelaySeconds: 15
           periodSeconds: 20
         name: manager
-        ports:
-        - containerPort: 9092
-          name: events
-          protocol: TCP
         readinessProbe:
           httpGet:
             path: /readyz

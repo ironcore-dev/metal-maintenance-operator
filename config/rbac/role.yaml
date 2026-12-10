@@ -15,17 +15,11 @@ rules:
 - apiGroups:
   - ""
   resources:
-  - events
-  verbs:
-  - create
-  - patch
-- apiGroups:
-  - ""
-  resources:
   - secrets
   verbs:
   - create
   - delete
+  - deletecollection
   - get
   - list
   - patch
@@ -138,18 +132,24 @@ rules:
 - apiGroups:
   - metal.ironcore.dev
   resources:
-  - bmcs/finalizers
+  - bmcsecrets
+  - serverbootconfigurations
   verbs:
+  - create
+  - delete
+  - get
+  - list
+  - patch
   - update
+  - watch
 - apiGroups:
   - metal.ironcore.dev
   resources:
-  - bmcsecrets
-  - serverbootconfigurations
   - serverclaims
   verbs:
   - create
   - delete
+  - deletecollection
   - get
   - list
   - patch
