@@ -10,7 +10,7 @@ require (
 	github.com/ironcore-dev/controller-utils v0.15.1
 	github.com/ironcore-dev/metal-operator v0.8.1-0.20261210143135-085d893db67f
 	github.com/jaypipes/ghw v0.27.0
-	github.com/onsi/ginkgo/v2 v2.34.0
+	github.com/onsi/ginkgo/v2 v2.35.0
 	github.com/onsi/gomega v1.44.0
 	github.com/prometheus/client_golang v1.25.0
 	github.com/safchain/ethtool v0.7.0
