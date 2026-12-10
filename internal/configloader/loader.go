@@ -23,7 +23,6 @@ import (
 	"github.com/prometheus/client_golang/prometheus"
 	corev1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
-	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/types"
 	toolscache "k8s.io/client-go/tools/cache"
 	"sigs.k8s.io/controller-runtime/pkg/cache"
@@ -195,7 +194,7 @@ func (l *Loader[T]) reload(ctx context.Context, key string) error {
 func (l *Loader[T]) recordFailure(err error) error {
 	reloadFailuresTotal.WithLabelValues(l.Namespace, l.Name).Inc()
 	if l.EventRecorder != nil {
-		cm := &corev1.ConfigMap{ObjectMeta: metav1.ObjectMeta{Namespace: l.Namespace, Name: l.Name}}
+		cm := &corev1.ConfigMap{Namespace: l.Namespace, Name: l.Name}
 		l.EventRecorder.Eventf(cm, nil, corev1.EventTypeWarning, "ConfigLoadFailed", "ConfigMapReload", "%s", err.Error())
 	}
 	return err

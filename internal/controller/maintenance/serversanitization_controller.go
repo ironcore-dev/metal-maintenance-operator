@@ -229,8 +229,8 @@ func (r *ServerSanitizationReconciler) getOrCreateSanitizationClaim(ctx context.
 			return nil, fmt.Errorf("getting server ignition data: %w", err)
 		}
 
-		secret := &corev1.Secret{
-			ObjectMeta: metav1.ObjectMeta{
+		secret := &corev1.Secret{ //nolint:modernize
+			ObjectMeta: metav1.ObjectMeta{ //nolint:modernize
 				Namespace: r.SanitizationNamespace,
 				Name:      sanitizationUID,
 				Labels: map[string]string{
@@ -250,8 +250,8 @@ func (r *ServerSanitizationReconciler) getOrCreateSanitizationClaim(ctx context.
 		}
 	}
 
-	sanitizationClaim := &metalv1alpha1.ServerClaim{
-		ObjectMeta: metav1.ObjectMeta{
+	sanitizationClaim := &metalv1alpha1.ServerClaim{ //nolint:modernize
+		ObjectMeta: metav1.ObjectMeta{ //nolint:modernize
 			Namespace: r.SanitizationNamespace,
 			Name:      sanitizationUID,
 			Labels: map[string]string{

@@ -19,6 +19,7 @@ resources:
 - bases/baseboard.metal.ironcore.dev_bmcuserrotations.yaml
 - bases/system.metal.ironcore.dev_firmwareupdates.yaml
 - bases/system.metal.ironcore.dev_firmwareupdatesets.yaml
+- bases/baseboard.metal.ironcore.dev_bmccertificates.yaml
 # +kubebuilder:scaffold:crdkustomizeresource
 
 patches:

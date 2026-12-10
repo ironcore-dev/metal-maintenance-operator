@@ -1,0 +1,23 @@
+apiVersion: baseboard.metal.ironcore.dev/v1alpha1
+kind: BMCCertificate
+metadata:
+  labels:
+    app.kubernetes.io/name: metal-maintenance-operator
+    app.kubernetes.io/managed-by: kustomize
+  name: bmccertificate-sample
+spec:
+  bmcRef:
+    name: endpoint-sample
+  commonName: bmc.example.com
+  dnsNames:
+    - bmc.example.com
+  ipAddresses:
+    - "10.0.0.1"
+  signerName: metal.ironcore.dev/bmc-https
+  # autoApprove: true  # Set to true only in isolated, trusted environments.
+  renewalWindow: 720h
+  csrSubject:
+    organization: Example Corp
+    country: DE
+    state: Baden-Württemberg
+    city: Walldorf
