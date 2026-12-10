@@ -5,7 +5,7 @@ go 1.27.0
 require (
 	github.com/HewlettPackard/oneview-golang v11.5.0+incompatible
 	github.com/go-logr/logr v1.4.4
-	github.com/golang-jwt/jwt/v5 v5.3.1
+	github.com/golang-jwt/jwt/v5 v5.4.0
 	github.com/google/uuid v1.6.0
 	github.com/ironcore-dev/controller-utils v0.15.1
 	github.com/ironcore-dev/metal-operator v0.8.1-0.20261210143135-085d893db67f
