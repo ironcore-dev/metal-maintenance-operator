@@ -12,7 +12,6 @@ import (
 	metalv1alpha1 "github.com/ironcore-dev/metal-operator/api/v1alpha1"
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
-	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 )
 
@@ -20,10 +19,8 @@ var _ = Describe("Sanitized Server", func() {
 	It("should patch the claim to say it's sanitized", func(ctx SpecContext) {
 		By("creating a claim")
 		claim := &metalv1alpha1.ServerClaim{
-			ObjectMeta: metav1.ObjectMeta{
-				Namespace:    sanitizationNamespace,
-				GenerateName: "sanitized-",
-			},
+			Namespace:    sanitizationNamespace,
+			GenerateName: "sanitized-",
 			Spec: metalv1alpha1.ServerClaimSpec{
 				Power: metalv1alpha1.PowerOn,
 				Image: sanitizationImage,

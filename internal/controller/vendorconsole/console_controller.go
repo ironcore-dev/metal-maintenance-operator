@@ -532,10 +532,8 @@ func (r *ConsoleReconciler) enqueueRequestsForServer(ctx context.Context, obj cl
 		}
 		if selector.Matches(labels.Set(obj.GetLabels())) {
 			requests = append(requests, ctrl.Request{
-				NamespacedName: client.ObjectKey{
-					Name:      console.Name,
-					Namespace: console.Namespace,
-				},
+				Name:      console.Name,
+				Namespace: console.Namespace,
 			})
 		}
 	}

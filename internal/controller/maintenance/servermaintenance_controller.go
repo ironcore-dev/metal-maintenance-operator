@@ -400,8 +400,8 @@ func (r *ServerMaintenanceReconciler) cleanup(ctx context.Context, maintenance *
 	// Boot config and claim-label cleanup run outside the ownership guard so a retry
 	// after unparkServerForMaintenance removes the owner annotation still completes them.
 	if server.Spec.BootConfigurationRef != nil {
-		config := &metalv1alpha1.ServerBootConfiguration{
-			ObjectMeta: metav1.ObjectMeta{
+		config := &metalv1alpha1.ServerBootConfiguration{ //nolint:modernize
+			ObjectMeta: metav1.ObjectMeta{ //nolint:modernize
 				Name:      server.Spec.BootConfigurationRef.Name,
 				Namespace: server.Spec.BootConfigurationRef.Namespace,
 			},
@@ -510,7 +510,7 @@ func (r *ServerMaintenanceReconciler) enqueueMaintenanceByServerRefs() handler.E
 		if owner, ok := server.GetAnnotations()[controllerutils.ServerMaintenanceOwnerAnnotation]; ok {
 			if ns, name, found := strings.Cut(owner, "/"); found {
 				req = append(req, reconcile.Request{
-					NamespacedName: types.NamespacedName{Namespace: ns, Name: name},
+					NamespacedName: types.NamespacedName{Namespace: ns, Name: name}, //nolint:modernize
 				})
 			}
 		}
@@ -522,7 +522,7 @@ func (r *ServerMaintenanceReconciler) enqueueMaintenanceByServerRefs() handler.E
 		}
 		for _, maintenance := range maintenanceList.Items {
 			req = append(req, reconcile.Request{
-				NamespacedName: types.NamespacedName{Namespace: maintenance.Namespace, Name: maintenance.Name},
+				NamespacedName: types.NamespacedName{Namespace: maintenance.Namespace, Name: maintenance.Name}, //nolint:modernize
 			})
 		}
 		return req
@@ -554,8 +554,8 @@ func (r *ServerMaintenanceReconciler) enqueueMaintenanceByClaimRefs() handler.Ev
 
 		var req []reconcile.Request
 		for _, maintenance := range maintenanceList.Items {
-			req = append(req, reconcile.Request{
-				NamespacedName: types.NamespacedName{
+			req = append(req, reconcile.Request{ //nolint:modernize
+				NamespacedName: types.NamespacedName{ //nolint:modernize
 					Namespace: maintenance.Namespace,
 					Name:      maintenance.Name,
 				},

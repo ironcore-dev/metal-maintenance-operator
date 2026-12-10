@@ -23,7 +23,6 @@ import (
 	. "github.com/onsi/gomega"
 	corev1 "k8s.io/api/core/v1"
 	apimeta "k8s.io/apimachinery/pkg/api/meta"
-	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/client-go/kubernetes/scheme"
 	"k8s.io/client-go/rest"
 	ctrl "sigs.k8s.io/controller-runtime"
@@ -104,7 +103,7 @@ var _ = BeforeSuite(func() {
 	SetClient(k8sClient)
 
 	Expect(k8sClient.Create(context.TODO(), &corev1.Namespace{
-		ObjectMeta: metav1.ObjectMeta{Name: sanitizationNamespace},
+		Name: sanitizationNamespace,
 	})).To(Succeed())
 
 	// Hardware-manager mock server binds a fixed port; started once for the whole suite.
@@ -184,7 +183,7 @@ func SetupTest(opts ...Option) *corev1.Namespace {
 		})
 
 		*ns = corev1.Namespace{
-			ObjectMeta: metav1.ObjectMeta{GenerateName: testGenerateName},
+			GenerateName: testGenerateName,
 		}
 		Expect(k8sClient.Create(ctx, ns)).To(Succeed(), "failed to create test namespace")
 		DeferCleanup(k8sClient.Delete, ns)

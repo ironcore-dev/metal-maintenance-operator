@@ -43,10 +43,8 @@ var _ = Describe("Console Controller", func() {
 		BeforeEach(func() {
 			By("Creating a BMCSecret")
 			bmcSecret = &metalv1alpha1.BMCSecret{
-				ObjectMeta: metav1.ObjectMeta{
-					GenerateName: "test-",
-					Namespace:    ns.Name,
-				},
+				GenerateName: "test-",
+				Namespace:    ns.Name,
 				Data: map[string][]byte{
 					metalv1alpha1.BMCSecretUsernameKeyName: []byte(testFoo),
 					metalv1alpha1.BMCSecretPasswordKeyName: []byte("bar"),
@@ -57,10 +55,8 @@ var _ = Describe("Console Controller", func() {
 			By("Creating a BMC")
 			hostname := "node001r-bb001.qa-de-1.example.com"
 			dellBMC = &metalv1alpha1.BMC{
-				ObjectMeta: metav1.ObjectMeta{
-					GenerateName: "test-bmc-",
-					Namespace:    ns.Name,
-				},
+				GenerateName: "test-bmc-",
+				Namespace:    ns.Name,
 				Spec: metalv1alpha1.BMCSpec{
 					Endpoint: &metalv1alpha1.InlineEndpoint{MACAddress: "00:00:00:00:00:00"},
 					Hostname: &hostname,
@@ -83,12 +79,10 @@ var _ = Describe("Console Controller", func() {
 
 			By("Creating a Server")
 			dellServer = &metalv1alpha1.Server{
-				ObjectMeta: metav1.ObjectMeta{
-					Name:      "node001-bb001",
-					Namespace: ns.Name,
-					Labels: map[string]string{
-						testManufacturerLabel: testManufacturerDell,
-					},
+				Name:      "node001-bb001",
+				Namespace: ns.Name,
+				Labels: map[string]string{
+					testManufacturerLabel: testManufacturerDell,
 				},
 				Spec: metalv1alpha1.ServerSpec{
 					SystemUUID: "38947555-7742-3448-3784-823347823834",
@@ -130,10 +124,8 @@ var _ = Describe("Console Controller", func() {
 		It("should successfully reconcile the resource", func() {
 			By("Creating Console credential secret")
 			dellSecret = &corev1.Secret{
-				ObjectMeta: metav1.ObjectMeta{
-					Name:      "test-bmc-secret",
-					Namespace: ns.Name,
-				},
+				Name:      "test-bmc-secret",
+				Namespace: ns.Name,
 				Data: map[string][]byte{
 					metalv1alpha1.BMCSecretUsernameKeyName: []byte("admin"),
 					metalv1alpha1.BMCSecretPasswordKeyName: []byte("password"),
@@ -143,10 +135,8 @@ var _ = Describe("Console Controller", func() {
 
 			By("Creating a Console resource")
 			console = &vendorconsole.Console{
-				ObjectMeta: metav1.ObjectMeta{
-					Name:      "test-console",
-					Namespace: ns.Name,
-				},
+				Name:      "test-console",
+				Namespace: ns.Name,
 				Spec: vendorconsole.ConsoleSpec{
 					ServerSelector: metav1.LabelSelector{
 						MatchLabels: map[string]string{
@@ -169,12 +159,10 @@ var _ = Describe("Console Controller", func() {
 
 			By("Creating a second Server resource")
 			secondServer := &metalv1alpha1.Server{
-				ObjectMeta: metav1.ObjectMeta{
-					Name:      "node002-bb001",
-					Namespace: ns.Name,
-					Labels: map[string]string{
-						testManufacturerLabel: testManufacturerDell,
-					},
+				Name:      "node002-bb001",
+				Namespace: ns.Name,
+				Labels: map[string]string{
+					testManufacturerLabel: testManufacturerDell,
 				},
 				Spec: metalv1alpha1.ServerSpec{
 					SystemUUID: "48947555-7742-3448-3784-823347823835",
@@ -211,10 +199,8 @@ var _ = Describe("Console Controller", func() {
 		It("should handle empty server selector", func() {
 			By("Creating Console credential secret")
 			emptySecret := &corev1.Secret{
-				ObjectMeta: metav1.ObjectMeta{
-					GenerateName: "empty-secret-",
-					Namespace:    ns.Name,
-				},
+				GenerateName: "empty-secret-",
+				Namespace:    ns.Name,
 				Data: map[string][]byte{
 					testSecretUsernameKey: []byte("admin"),
 					testSecretPasswordKey: []byte("password"),
@@ -225,10 +211,8 @@ var _ = Describe("Console Controller", func() {
 
 			By("Creating a Console with selector matching no servers")
 			emptyConsole := &vendorconsole.Console{
-				ObjectMeta: metav1.ObjectMeta{
-					GenerateName: "empty-console-",
-					Namespace:    ns.Name,
-				},
+				GenerateName: "empty-console-",
+				Namespace:    ns.Name,
 				Spec: vendorconsole.ConsoleSpec{
 					ServerSelector: metav1.LabelSelector{
 						MatchLabels: map[string]string{
@@ -254,10 +238,8 @@ var _ = Describe("Console Controller", func() {
 		It("should handle Console with missing credential secret", func() {
 			By("Creating a Console referencing non-existent secret")
 			noSecretConsole := &vendorconsole.Console{
-				ObjectMeta: metav1.ObjectMeta{
-					GenerateName: "no-secret-console-",
-					Namespace:    ns.Name,
-				},
+				GenerateName: "no-secret-console-",
+				Namespace:    ns.Name,
 				Spec: vendorconsole.ConsoleSpec{
 					ServerSelector: metav1.LabelSelector{
 						MatchLabels: map[string]string{
@@ -282,10 +264,8 @@ var _ = Describe("Console Controller", func() {
 		It("should succeed with InsecureSkipTLSVerify enabled", func() {
 			By("Creating a BMCSecret for TLS test")
 			tlsBMCSecret := &metalv1alpha1.BMCSecret{
-				ObjectMeta: metav1.ObjectMeta{
-					GenerateName: "tls-bmc-secret-",
-					Namespace:    ns.Name,
-				},
+				GenerateName: "tls-bmc-secret-",
+				Namespace:    ns.Name,
 				Data: map[string][]byte{
 					metalv1alpha1.BMCSecretUsernameKeyName: []byte(testFoo),
 					metalv1alpha1.BMCSecretPasswordKeyName: []byte("bar"),
@@ -297,10 +277,8 @@ var _ = Describe("Console Controller", func() {
 			By("Creating a BMC for TLS test")
 			tlsHostname := "node-tls.qa-de-1.example.com"
 			tlsBMC := &metalv1alpha1.BMC{
-				ObjectMeta: metav1.ObjectMeta{
-					GenerateName: "tls-bmc-",
-					Namespace:    ns.Name,
-				},
+				GenerateName: "tls-bmc-",
+				Namespace:    ns.Name,
 				Spec: metalv1alpha1.BMCSpec{
 					Endpoint: &metalv1alpha1.InlineEndpoint{MACAddress: "00:00:00:00:00:00"},
 					Hostname: &tlsHostname,
@@ -322,12 +300,10 @@ var _ = Describe("Console Controller", func() {
 
 			By("Creating a Server for TLS test")
 			tlsServer := &metalv1alpha1.Server{
-				ObjectMeta: metav1.ObjectMeta{
-					GenerateName: "tls-server-",
-					Namespace:    ns.Name,
-					Labels: map[string]string{
-						"tls-test": "true",
-					},
+				GenerateName: "tls-server-",
+				Namespace:    ns.Name,
+				Labels: map[string]string{
+					"tls-test": "true",
 				},
 				Spec: metalv1alpha1.ServerSpec{
 					SystemUUID: "99947555-7742-3448-3784-823347823899",
@@ -349,10 +325,8 @@ var _ = Describe("Console Controller", func() {
 
 			By("Creating Console credential secret")
 			tlsSecret := &corev1.Secret{
-				ObjectMeta: metav1.ObjectMeta{
-					GenerateName: "tls-secret-",
-					Namespace:    ns.Name,
-				},
+				GenerateName: "tls-secret-",
+				Namespace:    ns.Name,
 				Data: map[string][]byte{
 					"username": []byte("admin"),
 					"password": []byte("password"),
@@ -363,10 +337,8 @@ var _ = Describe("Console Controller", func() {
 
 			By("Creating a Console pointing at the self-signed HTTPS mock with InsecureSkipTLSVerify: true")
 			tlsConsole := &vendorconsole.Console{
-				ObjectMeta: metav1.ObjectMeta{
-					GenerateName: "tls-console-",
-					Namespace:    ns.Name,
-				},
+				GenerateName: "tls-console-",
+				Namespace:    ns.Name,
 				Spec: vendorconsole.ConsoleSpec{
 					ServerSelector: metav1.LabelSelector{
 						MatchLabels: map[string]string{
@@ -403,10 +375,8 @@ var _ = Describe("Console Controller", func() {
 		BeforeEach(func() {
 			By("Creating a BMCSecret for async tests")
 			asyncBMCSecret = &metalv1alpha1.BMCSecret{
-				ObjectMeta: metav1.ObjectMeta{
-					GenerateName: "async-bmc-secret-",
-					Namespace:    ns.Name,
-				},
+				GenerateName: "async-bmc-secret-",
+				Namespace:    ns.Name,
 				Data: map[string][]byte{
 					metalv1alpha1.BMCSecretUsernameKeyName: []byte(testFoo),
 					metalv1alpha1.BMCSecretPasswordKeyName: []byte("bar"),
@@ -417,10 +387,8 @@ var _ = Describe("Console Controller", func() {
 			By("Creating a BMC for async tests")
 			hostname := "node099r-bb099.qa-de-1.example.com"
 			asyncBMC = &metalv1alpha1.BMC{
-				ObjectMeta: metav1.ObjectMeta{
-					GenerateName: "async-bmc-",
-					Namespace:    ns.Name,
-				},
+				GenerateName: "async-bmc-",
+				Namespace:    ns.Name,
 				Spec: metalv1alpha1.BMCSpec{
 					Endpoint: &metalv1alpha1.InlineEndpoint{MACAddress: "00:00:00:00:00:00"},
 					Hostname: &hostname,
@@ -442,12 +410,10 @@ var _ = Describe("Console Controller", func() {
 
 			By("Creating a Server for async tests")
 			asyncServer = &metalv1alpha1.Server{
-				ObjectMeta: metav1.ObjectMeta{
-					Name:      "node099-bb099",
-					Namespace: ns.Name,
-					Labels: map[string]string{
-						testManufacturerLabel: testManufacturerDell,
-					},
+				Name:      "node099-bb099",
+				Namespace: ns.Name,
+				Labels: map[string]string{
+					testManufacturerLabel: testManufacturerDell,
 				},
 				Spec: metalv1alpha1.ServerSpec{
 					SystemUUID: "58947555-7742-3448-3784-823347823836",
@@ -485,10 +451,8 @@ var _ = Describe("Console Controller", func() {
 		PIt("should track pending import operations", func() {
 			By("Creating Console credential secret")
 			asyncSecret := &corev1.Secret{
-				ObjectMeta: metav1.ObjectMeta{
-					GenerateName: "async-secret-",
-					Namespace:    ns.Name,
-				},
+				GenerateName: "async-secret-",
+				Namespace:    ns.Name,
 				Data: map[string][]byte{
 					testSecretUsernameKey: []byte("admin"),
 					testSecretPasswordKey: []byte("password"),
@@ -499,10 +463,8 @@ var _ = Describe("Console Controller", func() {
 
 			By("Creating a Console resource")
 			asyncConsole := &vendorconsole.Console{
-				ObjectMeta: metav1.ObjectMeta{
-					GenerateName: "async-console-",
-					Namespace:    ns.Name,
-				},
+				GenerateName: "async-console-",
+				Namespace:    ns.Name,
 				Spec: vendorconsole.ConsoleSpec{
 					ServerSelector: metav1.LabelSelector{
 						MatchLabels: map[string]string{
@@ -527,10 +489,8 @@ var _ = Describe("Console Controller", func() {
 		PIt("should poll and complete pending operations", func() {
 			By("Creating Console credential secret")
 			pollSecret := &corev1.Secret{
-				ObjectMeta: metav1.ObjectMeta{
-					GenerateName: "poll-secret-",
-					Namespace:    ns.Name,
-				},
+				GenerateName: "poll-secret-",
+				Namespace:    ns.Name,
 				Data: map[string][]byte{
 					testSecretUsernameKey: []byte("admin"),
 					testSecretPasswordKey: []byte("password"),
@@ -541,10 +501,8 @@ var _ = Describe("Console Controller", func() {
 
 			By("Creating a Console resource")
 			pollConsole := &vendorconsole.Console{
-				ObjectMeta: metav1.ObjectMeta{
-					GenerateName: "poll-console-",
-					Namespace:    ns.Name,
-				},
+				GenerateName: "poll-console-",
+				Namespace:    ns.Name,
 				Spec: vendorconsole.ConsoleSpec{
 					ServerSelector: metav1.LabelSelector{
 						MatchLabels: map[string]string{

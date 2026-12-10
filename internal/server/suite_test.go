@@ -12,7 +12,6 @@ import (
 
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
-	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	ctrl "sigs.k8s.io/controller-runtime"
 	. "sigs.k8s.io/controller-runtime/pkg/envtest/komega"
 	"sigs.k8s.io/controller-runtime/pkg/log"
@@ -92,9 +91,7 @@ var _ = BeforeSuite(func() {
 	SetClient(k8sClient)
 
 	Expect(k8sClient.Create(context.TODO(), &corev1.Namespace{
-		ObjectMeta: metav1.ObjectMeta{
-			Name: sanitizationNamespace,
-		},
+		Name: sanitizationNamespace,
 	})).To(Succeed())
 
 	var mgrCtx context.Context

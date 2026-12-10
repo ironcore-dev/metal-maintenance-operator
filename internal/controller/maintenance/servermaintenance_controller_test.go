@@ -36,7 +36,7 @@ var _ = Describe("ServerMaintenance Controller", func() {
 	BeforeEach(func(ctx SpecContext) {
 		By("Creating a BMCSecret")
 		bmcSecret = &metalv1alpha1.BMCSecret{
-			ObjectMeta: metav1.ObjectMeta{
+			ObjectMeta: metav1.ObjectMeta{ //nolint:modernize
 				GenerateName: "test-bmc-secret-",
 			},
 			Data: map[string][]byte{
@@ -48,7 +48,7 @@ var _ = Describe("ServerMaintenance Controller", func() {
 
 		By("Creating a BMC resource")
 		bmcObj = &metalv1alpha1.BMC{
-			ObjectMeta: metav1.ObjectMeta{
+			ObjectMeta: metav1.ObjectMeta{ //nolint:modernize
 				GenerateName: "test-bmc-",
 			},
 			Spec: metalv1alpha1.BMCSpec{
@@ -74,7 +74,7 @@ var _ = Describe("ServerMaintenance Controller", func() {
 		// exercised the same way it would be against a real cluster.
 		By("Waiting for the Server to be discovered")
 		server = &metalv1alpha1.Server{
-			ObjectMeta: metav1.ObjectMeta{
+			ObjectMeta: metav1.ObjectMeta{ //nolint:modernize
 				Name: bmcutils.GetServerNameFromBMCandIndex(0, bmcObj),
 			},
 		}
@@ -100,12 +100,10 @@ var _ = Describe("ServerMaintenance Controller", func() {
 	It("should force a Server into maintenance with Enforced policy", func(ctx SpecContext) {
 		By("Creating a ServerMaintenance object with Enforced policy")
 		serverMaintenance := &serverMaintenancev1alpha1.ServerMaintenance{
-			ObjectMeta: metav1.ObjectMeta{
-				Name:      "test-server-maintenance",
-				Namespace: ns.Name,
-				Annotations: map[string]string{
-					serverMaintenancev1alpha1.ServerMaintenanceReasonAnnotationKey: "test-maintenance",
-				},
+			Name:      "test-server-maintenance",
+			Namespace: ns.Name,
+			Annotations: map[string]string{
+				serverMaintenancev1alpha1.ServerMaintenanceReasonAnnotationKey: "test-maintenance",
 			},
 			Spec: serverMaintenancev1alpha1.ServerMaintenanceSpec{
 				ServerRef: &corev1.LocalObjectReference{Name: server.Name},
@@ -132,21 +130,17 @@ var _ = Describe("ServerMaintenance Controller", func() {
 	It("should wait to put a Server into maintenance until approval", func(ctx SpecContext) {
 		By("Creating an Ignition secret")
 		ignitionSecret := &corev1.Secret{
-			ObjectMeta: metav1.ObjectMeta{
-				Namespace:    ns.Name,
-				GenerateName: testGenerateName,
-			},
-			Data: map[string][]byte{testSecretKey: []byte("bar")},
+			Namespace:    ns.Name,
+			GenerateName: testGenerateName,
+			Data:         map[string][]byte{testSecretKey: []byte("bar")},
 		}
 		Expect(k8sClient.Create(ctx, ignitionSecret)).To(Succeed())
 		DeferCleanup(k8sClient.Delete, ignitionSecret)
 
 		By("Creating a ServerClaim object")
 		serverClaim := &metalv1alpha1.ServerClaim{
-			ObjectMeta: metav1.ObjectMeta{
-				Namespace:    ns.Name,
-				GenerateName: testGenerateName,
-			},
+			Namespace:    ns.Name,
+			GenerateName: testGenerateName,
 			Spec: metalv1alpha1.ServerClaimSpec{
 				Power:             metalv1alpha1.PowerOff,
 				ServerRef:         &corev1.LocalObjectReference{Name: server.Name},
@@ -167,12 +161,10 @@ var _ = Describe("ServerMaintenance Controller", func() {
 
 		By("Creating a ServerMaintenance with OwnerApproval policy")
 		serverMaintenance := &serverMaintenancev1alpha1.ServerMaintenance{
-			ObjectMeta: metav1.ObjectMeta{
-				Name:      "test-server-maintenance",
-				Namespace: ns.Name,
-				Annotations: map[string]string{
-					serverMaintenancev1alpha1.ServerMaintenanceReasonAnnotationKey: "test-maintenance",
-				},
+			Name:      "test-server-maintenance",
+			Namespace: ns.Name,
+			Annotations: map[string]string{
+				serverMaintenancev1alpha1.ServerMaintenanceReasonAnnotationKey: "test-maintenance",
 			},
 			Spec: serverMaintenancev1alpha1.ServerMaintenanceSpec{
 				ServerRef: &corev1.LocalObjectReference{Name: server.Name},
@@ -232,10 +224,8 @@ var _ = Describe("ServerMaintenance Controller", func() {
 	It("should wait for other maintenance to complete before starting a new one", func(ctx SpecContext) {
 		By("Creating first ServerMaintenance with Enforced policy")
 		serverMaintenance01 := &serverMaintenancev1alpha1.ServerMaintenance{
-			ObjectMeta: metav1.ObjectMeta{
-				Name:      "test-server-maintenance01",
-				Namespace: ns.Name,
-			},
+			Name:      "test-server-maintenance01",
+			Namespace: ns.Name,
 			Spec: serverMaintenancev1alpha1.ServerMaintenanceSpec{
 				ServerRef: &corev1.LocalObjectReference{Name: server.Name},
 				Policy:    serverMaintenancev1alpha1.ServerMaintenancePolicyEnforced,
@@ -251,10 +241,8 @@ var _ = Describe("ServerMaintenance Controller", func() {
 
 		By("Creating a second ServerMaintenance")
 		serverMaintenance02 := &serverMaintenancev1alpha1.ServerMaintenance{
-			ObjectMeta: metav1.ObjectMeta{
-				Name:      "test-server-maintenance02",
-				Namespace: ns.Name,
-			},
+			Name:      "test-server-maintenance02",
+			Namespace: ns.Name,
 			Spec: serverMaintenancev1alpha1.ServerMaintenanceSpec{
 				ServerRef: &corev1.LocalObjectReference{Name: server.Name},
 				Policy:    serverMaintenancev1alpha1.ServerMaintenancePolicyEnforced,
@@ -285,14 +273,14 @@ var _ = Describe("ServerMaintenance Controller", func() {
 	It("should prioritize higher-priority maintenance for the same server", func(ctx SpecContext) {
 		By("Creating an Ignition secret and ServerClaim")
 		ignitionSecret := &corev1.Secret{
-			ObjectMeta: metav1.ObjectMeta{Namespace: ns.Name, GenerateName: testGenerateName},
-			Data:       map[string][]byte{testSecretKey: []byte("bar")},
+			Namespace: ns.Name, GenerateName: testGenerateName,
+			Data: map[string][]byte{testSecretKey: []byte("bar")},
 		}
 		Expect(k8sClient.Create(ctx, ignitionSecret)).To(Succeed())
 		DeferCleanup(k8sClient.Delete, ignitionSecret)
 
 		serverClaim := &metalv1alpha1.ServerClaim{
-			ObjectMeta: metav1.ObjectMeta{Namespace: ns.Name, GenerateName: testGenerateName},
+			Namespace: ns.Name, GenerateName: testGenerateName,
 			Spec: metalv1alpha1.ServerClaimSpec{
 				Power:             metalv1alpha1.PowerOff,
 				ServerRef:         &corev1.LocalObjectReference{Name: server.Name},
@@ -309,7 +297,7 @@ var _ = Describe("ServerMaintenance Controller", func() {
 
 		By("Creating low and high priority ServerMaintenance objects")
 		lowPriorityMaintenance := &serverMaintenancev1alpha1.ServerMaintenance{
-			ObjectMeta: metav1.ObjectMeta{Name: "test-low-priority-maintenance", Namespace: ns.Name},
+			Name: "test-low-priority-maintenance", Namespace: ns.Name,
 			Spec: serverMaintenancev1alpha1.ServerMaintenanceSpec{
 				ServerRef: &corev1.LocalObjectReference{Name: server.Name},
 				Policy:    serverMaintenancev1alpha1.ServerMaintenancePolicyOwnerApproval,
@@ -317,7 +305,7 @@ var _ = Describe("ServerMaintenance Controller", func() {
 			},
 		}
 		highPriorityMaintenance := &serverMaintenancev1alpha1.ServerMaintenance{
-			ObjectMeta: metav1.ObjectMeta{Name: "test-high-priority-maintenance", Namespace: ns.Name},
+			Name: "test-high-priority-maintenance", Namespace: ns.Name,
 			Spec: serverMaintenancev1alpha1.ServerMaintenanceSpec{
 				ServerRef: &corev1.LocalObjectReference{Name: server.Name},
 				Policy:    serverMaintenancev1alpha1.ServerMaintenancePolicyOwnerApproval,
@@ -356,14 +344,14 @@ var _ = Describe("ServerMaintenance Controller", func() {
 	It("should treat unset priority as zero", func(ctx SpecContext) {
 		By("Creating an Ignition secret and ServerClaim")
 		ignitionSecret := &corev1.Secret{
-			ObjectMeta: metav1.ObjectMeta{Namespace: ns.Name, GenerateName: testGenerateName},
-			Data:       map[string][]byte{testSecretKey: []byte("bar")},
+			Namespace: ns.Name, GenerateName: testGenerateName,
+			Data: map[string][]byte{testSecretKey: []byte("bar")},
 		}
 		Expect(k8sClient.Create(ctx, ignitionSecret)).To(Succeed())
 		DeferCleanup(k8sClient.Delete, ignitionSecret)
 
 		serverClaim := &metalv1alpha1.ServerClaim{
-			ObjectMeta: metav1.ObjectMeta{Namespace: ns.Name, GenerateName: testGenerateName},
+			Namespace: ns.Name, GenerateName: testGenerateName,
 			Spec: metalv1alpha1.ServerClaimSpec{
 				Power:             metalv1alpha1.PowerOff,
 				ServerRef:         &corev1.LocalObjectReference{Name: server.Name},
@@ -380,14 +368,14 @@ var _ = Describe("ServerMaintenance Controller", func() {
 
 		By("Creating maintenances with unset and set priority")
 		unsetPriorityMaintenance := &serverMaintenancev1alpha1.ServerMaintenance{
-			ObjectMeta: metav1.ObjectMeta{Name: "test-unset-priority-maintenance", Namespace: ns.Name},
+			Name: "test-unset-priority-maintenance", Namespace: ns.Name,
 			Spec: serverMaintenancev1alpha1.ServerMaintenanceSpec{
 				ServerRef: &corev1.LocalObjectReference{Name: server.Name},
 				Policy:    serverMaintenancev1alpha1.ServerMaintenancePolicyOwnerApproval,
 			},
 		}
 		setPriorityMaintenance := &serverMaintenancev1alpha1.ServerMaintenance{
-			ObjectMeta: metav1.ObjectMeta{Name: "test-set-priority-maintenance", Namespace: ns.Name},
+			Name: "test-set-priority-maintenance", Namespace: ns.Name,
 			Spec: serverMaintenancev1alpha1.ServerMaintenanceSpec{
 				ServerRef: &corev1.LocalObjectReference{Name: server.Name},
 				Policy:    serverMaintenancev1alpha1.ServerMaintenancePolicyOwnerApproval,
@@ -422,10 +410,8 @@ var _ = Describe("ServerMaintenance Controller", func() {
 	It("should complete deletion when the referenced Server is already gone", func(ctx SpecContext) {
 		By("Creating a ServerMaintenance object")
 		serverMaintenance := &serverMaintenancev1alpha1.ServerMaintenance{
-			ObjectMeta: metav1.ObjectMeta{
-				Name:      "test-server-maintenance-server-gone",
-				Namespace: ns.Name,
-			},
+			Name:      "test-server-maintenance-server-gone",
+			Namespace: ns.Name,
 			Spec: serverMaintenancev1alpha1.ServerMaintenanceSpec{
 				ServerRef: &corev1.LocalObjectReference{Name: server.Name},
 				Policy:    serverMaintenancev1alpha1.ServerMaintenancePolicyEnforced,
@@ -456,12 +442,10 @@ var _ = Describe("ServerMaintenance Controller", func() {
 	It("should not allow an Enforced maintenance to steal the ref from an already-active maintenance", func(ctx SpecContext) {
 		By("Creating first ServerMaintenance with Enforced policy")
 		serverMaintenance01 := &serverMaintenancev1alpha1.ServerMaintenance{
-			ObjectMeta: metav1.ObjectMeta{
-				Name:      "test-enforced-maintenance-active",
-				Namespace: ns.Name,
-				Annotations: map[string]string{
-					serverMaintenancev1alpha1.ServerMaintenanceReasonAnnotationKey: "first-maintenance",
-				},
+			Name:      "test-enforced-maintenance-active",
+			Namespace: ns.Name,
+			Annotations: map[string]string{
+				serverMaintenancev1alpha1.ServerMaintenanceReasonAnnotationKey: "first-maintenance",
 			},
 			Spec: serverMaintenancev1alpha1.ServerMaintenanceSpec{
 				ServerRef: &corev1.LocalObjectReference{Name: server.Name},
@@ -484,12 +468,10 @@ var _ = Describe("ServerMaintenance Controller", func() {
 
 		By("Creating second Enforced ServerMaintenance for the same server")
 		serverMaintenance02 := &serverMaintenancev1alpha1.ServerMaintenance{
-			ObjectMeta: metav1.ObjectMeta{
-				Name:      "test-enforced-maintenance-challenger",
-				Namespace: ns.Name,
-				Annotations: map[string]string{
-					serverMaintenancev1alpha1.ServerMaintenanceReasonAnnotationKey: "second-maintenance",
-				},
+			Name:      "test-enforced-maintenance-challenger",
+			Namespace: ns.Name,
+			Annotations: map[string]string{
+				serverMaintenancev1alpha1.ServerMaintenanceReasonAnnotationKey: "second-maintenance",
 			},
 			Spec: serverMaintenancev1alpha1.ServerMaintenanceSpec{
 				ServerRef: &corev1.LocalObjectReference{Name: server.Name},
@@ -531,14 +513,14 @@ var _ = Describe("ServerMaintenance Controller", func() {
 	It("should keep server in Maintenance throughout all queued Enforced maintenances without state bounce", func(ctx SpecContext) {
 		By("Creating two Enforced ServerMaintenance objects")
 		maintenance01 := &serverMaintenancev1alpha1.ServerMaintenance{
-			ObjectMeta: metav1.ObjectMeta{Name: "test-no-bounce-enforced-01", Namespace: ns.Name},
+			Name: "test-no-bounce-enforced-01", Namespace: ns.Name,
 			Spec: serverMaintenancev1alpha1.ServerMaintenanceSpec{
 				ServerRef: &corev1.LocalObjectReference{Name: server.Name},
 				Policy:    serverMaintenancev1alpha1.ServerMaintenancePolicyEnforced,
 			},
 		}
 		maintenance02 := &serverMaintenancev1alpha1.ServerMaintenance{
-			ObjectMeta: metav1.ObjectMeta{Name: "test-no-bounce-enforced-02", Namespace: ns.Name},
+			Name: "test-no-bounce-enforced-02", Namespace: ns.Name,
 			Spec: serverMaintenancev1alpha1.ServerMaintenanceSpec{
 				ServerRef: &corev1.LocalObjectReference{Name: server.Name},
 				Policy:    serverMaintenancev1alpha1.ServerMaintenancePolicyEnforced,
@@ -573,14 +555,14 @@ var _ = Describe("ServerMaintenance Controller", func() {
 	It("should keep reserved server in Maintenance throughout all queued OwnerApproval maintenances and return after all are done", func(ctx SpecContext) {
 		By("Creating an Ignition secret and ServerClaim")
 		ignitionSecret := &corev1.Secret{
-			ObjectMeta: metav1.ObjectMeta{Namespace: ns.Name, GenerateName: testGenerateName},
-			Data:       map[string][]byte{testSecretKey: []byte("bar")},
+			Namespace: ns.Name, GenerateName: testGenerateName,
+			Data: map[string][]byte{testSecretKey: []byte("bar")},
 		}
 		Expect(k8sClient.Create(ctx, ignitionSecret)).To(Succeed())
 		DeferCleanup(k8sClient.Delete, ignitionSecret)
 
 		serverClaim := &metalv1alpha1.ServerClaim{
-			ObjectMeta: metav1.ObjectMeta{Namespace: ns.Name, GenerateName: testGenerateName},
+			Namespace: ns.Name, GenerateName: testGenerateName,
 			Spec: metalv1alpha1.ServerClaimSpec{
 				Power:             metalv1alpha1.PowerOff,
 				ServerRef:         &corev1.LocalObjectReference{Name: server.Name},
@@ -597,7 +579,7 @@ var _ = Describe("ServerMaintenance Controller", func() {
 
 		By("Creating two OwnerApproval ServerMaintenance objects")
 		maintenance01 := &serverMaintenancev1alpha1.ServerMaintenance{
-			ObjectMeta: metav1.ObjectMeta{Name: "test-no-bounce-approval-01", Namespace: ns.Name},
+			Name: "test-no-bounce-approval-01", Namespace: ns.Name,
 			Spec: serverMaintenancev1alpha1.ServerMaintenanceSpec{
 				ServerRef: &corev1.LocalObjectReference{Name: server.Name},
 				Policy:    serverMaintenancev1alpha1.ServerMaintenancePolicyOwnerApproval,
@@ -605,7 +587,7 @@ var _ = Describe("ServerMaintenance Controller", func() {
 			},
 		}
 		maintenance02 := &serverMaintenancev1alpha1.ServerMaintenance{
-			ObjectMeta: metav1.ObjectMeta{Name: "test-no-bounce-approval-02", Namespace: ns.Name},
+			Name: "test-no-bounce-approval-02", Namespace: ns.Name,
 			Spec: serverMaintenancev1alpha1.ServerMaintenanceSpec{
 				ServerRef: &corev1.LocalObjectReference{Name: server.Name},
 				Policy:    serverMaintenancev1alpha1.ServerMaintenancePolicyOwnerApproval,
@@ -652,10 +634,8 @@ var _ = Describe("ServerMaintenance Controller", func() {
 	It("should skip cleanup and remove finalizer when no finalizer is present on deletion", func(ctx SpecContext) {
 		By("Creating a ServerMaintenance object")
 		serverMaintenance := &serverMaintenancev1alpha1.ServerMaintenance{
-			ObjectMeta: metav1.ObjectMeta{
-				Name:      "test-server-maintenance-no-finalizer",
-				Namespace: ns.Name,
-			},
+			Name:      "test-server-maintenance-no-finalizer",
+			Namespace: ns.Name,
 			Spec: serverMaintenancev1alpha1.ServerMaintenanceSpec{
 				ServerRef: &corev1.LocalObjectReference{Name: server.Name},
 				Policy:    serverMaintenancev1alpha1.ServerMaintenancePolicyEnforced,

@@ -25,9 +25,7 @@ var _ = Describe("Server Sanitization Controller", func() {
 	It("should sanitize a server after release", func(ctx SpecContext) {
 		By("Creating a BMCSecret")
 		bmcSecret := &metalv1alpha1.BMCSecret{
-			ObjectMeta: metav1.ObjectMeta{
-				GenerateName: "bmc-secret-",
-			},
+			GenerateName: "bmc-secret-",
 			Data: map[string][]byte{
 				metalv1alpha1.BMCSecretUsernameKeyName: []byte("foo"),
 				metalv1alpha1.BMCSecretPasswordKeyName: []byte("bar"),
@@ -38,9 +36,7 @@ var _ = Describe("Server Sanitization Controller", func() {
 
 		By("Creating a Server")
 		server := &metalv1alpha1.Server{
-			ObjectMeta: metav1.ObjectMeta{
-				GenerateName: "server-",
-			},
+			GenerateName: "server-",
 			Spec: metalv1alpha1.ServerSpec{
 				SystemUUID: "38947555-7742-3448-3784-823347823834",
 				BMC: &metalv1alpha1.BMCAccess{
