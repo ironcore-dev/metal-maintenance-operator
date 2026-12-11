@@ -388,10 +388,12 @@ func (r *BMCUserRotationReconciler) findPeerWithSecret(ctx context.Context, user
 		return nil, nil, false, fmt.Errorf("failed to list BMCUserRotations: %w", err)
 	}
 	// Build a set of BMCUser names that have an active (non-terminal) rotation.
+	// FactoryBootstrap rotations are excluded, consistent with hasPeerRotationInFlight.
 	activePeers := make(map[string]bool)
 	for _, rot := range rotationList.Items {
 		if rot.Status.Phase != baseboardv1alpha1.BMCUserRotationPhaseSucceeded &&
-			rot.Status.Phase != baseboardv1alpha1.BMCUserRotationPhaseFailed {
+			rot.Status.Phase != baseboardv1alpha1.BMCUserRotationPhaseFailed &&
+			rot.Status.TriggerReason != baseboardv1alpha1.BMCUserRotationTriggerFactoryBootstrap {
 			activePeers[rot.Spec.BMCUserRef.Name] = true
 		}
 	}

@@ -62,6 +62,10 @@ const (
 	// rotation recording it in Status.NewSecretRef, closing a race where the secret
 	// could otherwise be deleted while the rotation is still in progress.
 	rotationNameLabel = "baseboard.metal.ironcore.dev/bmcuserrotation-name"
+
+	// factoryRotationFinalizedAnnotation is set on a BMCUserRotation after its credential
+	// and bootstrap-secret cleanup has been completed by completeOneFactoryRotation.
+	factoryRotationFinalizedAnnotation = "baseboard.metal.ironcore.dev/factory-rotation-finalized"
 )
 
 // BMCUserSetReconciler reconciles a BMCUserSet object.
@@ -129,6 +133,7 @@ func (r *BMCUserSetReconciler) resolveManufacturer(ctx context.Context, bmcObj *
 // +kubebuilder:rbac:groups=baseboard.metal.ironcore.dev,resources=bmcusersets/finalizers,verbs=update
 // +kubebuilder:rbac:groups=baseboard.metal.ironcore.dev,resources=bmcusers,verbs=get;list;watch;create;update;patch;delete
 // +kubebuilder:rbac:groups=baseboard.metal.ironcore.dev,resources=bmcusers/status,verbs=get;update;patch
+// +kubebuilder:rbac:groups=baseboard.metal.ironcore.dev,resources=bmcuserrotations,verbs=get;list;watch;patch
 // +kubebuilder:rbac:groups=metal.ironcore.dev,resources=bmcs,verbs=get;list;watch
 // +kubebuilder:rbac:groups=metal.ironcore.dev,resources=servers,verbs=get;list;watch;update;patch
 // +kubebuilder:rbac:groups=metal.ironcore.dev,resources=servers/status,verbs=get;update;patch
@@ -994,7 +999,8 @@ func (r *BMCUserSetReconciler) findFactoryRotationForUser(list *baseboardv1alpha
 		rot := &list.Items[i]
 		if rot.Spec.BMCUserRef.Name == adminName &&
 			rot.Status.TriggerReason == baseboardv1alpha1.BMCUserRotationTriggerFactoryBootstrap &&
-			rot.Spec.FactoryUserName == factoryUserName {
+			rot.Spec.FactoryUserName == factoryUserName &&
+			rot.Annotations[factoryRotationFinalizedAnnotation] != "true" {
 			return rot
 		}
 	}
@@ -1123,6 +1129,17 @@ func (r *BMCUserSetReconciler) completeOneFactoryRotation(
 				return fmt.Errorf("BMC %s: failed to delete original break-glass BMCSecret: %w", bmcObj.Name, err)
 			}
 		}
+	}
+
+	// Mark the rotation as finalized so subsequent reconciles skip it in
+	// findFactoryRotationForUser and do not re-block the multi-username loop.
+	rotBase := rotation.DeepCopy()
+	if rotation.Annotations == nil {
+		rotation.Annotations = make(map[string]string)
+	}
+	rotation.Annotations[factoryRotationFinalizedAnnotation] = "true"
+	if err := r.Patch(ctx, rotation, client.MergeFrom(rotBase)); err != nil {
+		return fmt.Errorf("BMC %s: failed to annotate factory rotation as finalized: %w", bmcObj.Name, err)
 	}
 	return nil
 }
