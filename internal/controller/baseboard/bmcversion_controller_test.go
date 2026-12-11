@@ -1002,3 +1002,166 @@ func ensureBMCVersionConditionTransition(acc *conditionutils.Accessor, bmcVersio
 		return verificationComplete.Status == metav1.ConditionTrue
 	}).Should(BeTrue())
 }
+
+var _ = Describe("BMCVersion upgrade timeout", func() {
+	var (
+		acc        *conditionutils.Accessor
+		bmcVersion *baseboardv1alpha1.BMCVersion
+	)
+
+	BeforeEach(func(ctx SpecContext) {
+		acc = conditionutils.NewAccessor(conditionutils.AccessorOptions{})
+		bmcVersion = &baseboardv1alpha1.BMCVersion{
+			ObjectMeta: metav1.ObjectMeta{
+				GenerateName: "timeout-",
+				Annotations:  map[string]string{constants.OperationAnnotation: constants.OperationAnnotationIgnore},
+			},
+			Spec: baseboardv1alpha1.BMCVersionSpec{
+				BMCRef: &v1.LocalObjectReference{Name: "no-such-bmc"},
+				BMCVersionTemplate: baseboardv1alpha1.BMCVersionTemplate{
+					VersionTemplate: api.VersionTemplate{Version: "1.0", Image: api.ImageSpec{URI: "1.0"}},
+				},
+			},
+		}
+		Expect(k8sClient.Create(ctx, bmcVersion)).To(Succeed())
+	})
+
+	AfterEach(func(ctx SpecContext) {
+		Expect(k8sClient.Delete(ctx, bmcVersion)).To(Succeed())
+	})
+
+	// issued puts the BMCVersion InProgress with the upgrade issued at the given time.
+	issued := func(ctx SpecContext, at time.Time) {
+		Eventually(UpdateStatus(bmcVersion, func() {
+			bmcVersion.Status.State = baseboardv1alpha1.BMCVersionStateInProgress
+			bmcVersion.Status.Conditions = []metav1.Condition{{
+				Type:               constants.ConditionVersionUpgradeIssued,
+				Status:             metav1.ConditionTrue,
+				Reason:             constants.ReasonUpgradeIssued,
+				Message:            "issued",
+				LastTransitionTime: metav1.NewTime(at),
+			}}
+		})).Should(Succeed())
+		Expect(k8sClient.Get(ctx, client.ObjectKeyFromObject(bmcVersion), bmcVersion)).To(Succeed())
+	}
+
+	It("fails the BMCVersion once the upgrade exceeds the timeout, even though its BMC cannot be reached", func(ctx SpecContext) {
+		r := &BMCVersionReconciler{Client: k8sClient, Conditions: acc, UpgradeTimeoutExpiry: time.Minute}
+		issued(ctx, time.Now().Add(-2*time.Minute))
+
+		// the referenced BMC does not exist, so any attempt to reach it would return an error
+		_, err := r.ensureBMCVersionStateTransition(ctx, bmcVersion)
+		Expect(err).NotTo(HaveOccurred())
+
+		Expect(k8sClient.Get(ctx, client.ObjectKeyFromObject(bmcVersion), bmcVersion)).To(Succeed())
+		Expect(bmcVersion.Status.State).To(Equal(baseboardv1alpha1.BMCVersionStateFailed))
+		Expect(apimeta.FindStatusCondition(bmcVersion.Status.Conditions, constants.ConditionVersionUpgradeTimedOut)).To(
+			HaveField("Reason", constants.ReasonVersionUpgradeTimedOut),
+		)
+	})
+
+	It("keeps the BMCVersion InProgress within the timeout", func(ctx SpecContext) {
+		r := &BMCVersionReconciler{Client: k8sClient, Conditions: acc, UpgradeTimeoutExpiry: time.Hour}
+		issued(ctx, time.Now().Add(-time.Minute))
+
+		timedOut, err := r.checkUpgradeTimeout(ctx, bmcVersion)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(timedOut).To(BeFalse())
+
+		Expect(k8sClient.Get(ctx, client.ObjectKeyFromObject(bmcVersion), bmcVersion)).To(Succeed())
+		Expect(bmcVersion.Status.State).To(Equal(baseboardv1alpha1.BMCVersionStateInProgress))
+		Expect(apimeta.FindStatusCondition(bmcVersion.Status.Conditions, constants.ConditionVersionUpgradeTimedOut)).To(BeNil())
+	})
+
+	It("does not time out when the timeout is disabled", func(ctx SpecContext) {
+		r := &BMCVersionReconciler{Client: k8sClient, Conditions: acc}
+		issued(ctx, time.Now().Add(-24*time.Hour))
+
+		timedOut, err := r.checkUpgradeTimeout(ctx, bmcVersion)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(timedOut).To(BeFalse())
+	})
+
+	DescribeTable("does not time out a finished BMCVersion that still carries the old issued condition",
+		func(ctx SpecContext, state baseboardv1alpha1.BMCVersionState) {
+			r := &BMCVersionReconciler{Client: k8sClient, Conditions: acc, UpgradeTimeoutExpiry: time.Minute}
+			issued(ctx, time.Now().Add(-24*time.Hour))
+			Eventually(UpdateStatus(bmcVersion, func() { bmcVersion.Status.State = state })).Should(Succeed())
+
+			timedOut, err := r.checkUpgradeTimeout(ctx, bmcVersion)
+			Expect(err).NotTo(HaveOccurred())
+			Expect(timedOut).To(BeFalse())
+
+			Expect(k8sClient.Get(ctx, client.ObjectKeyFromObject(bmcVersion), bmcVersion)).To(Succeed())
+			Expect(bmcVersion.Status.State).To(Equal(state))
+			Expect(apimeta.FindStatusCondition(bmcVersion.Status.Conditions, constants.ConditionVersionUpgradeTimedOut)).To(BeNil())
+		},
+		Entry("Completed", baseboardv1alpha1.BMCVersionStateCompleted),
+		Entry("Failed", baseboardv1alpha1.BMCVersionStateFailed),
+	)
+
+	It("does not time out a retried BMCVersion whose conditions were cleared", func(ctx SpecContext) {
+		r := &BMCVersionReconciler{Client: k8sClient, Conditions: acc, UpgradeTimeoutExpiry: time.Minute}
+		issued(ctx, time.Now().Add(-24*time.Hour))
+		// a retry keeps only the retry marker, so the old issued condition is gone
+		Eventually(UpdateStatus(bmcVersion, func() {
+			bmcVersion.Status.Conditions = []metav1.Condition{{
+				Type:               constants.ConditionRetryOfFailedResourceIssued,
+				Status:             metav1.ConditionTrue,
+				Reason:             constants.ReasonRetryOfFailedResourceIssued,
+				Message:            "retry",
+				LastTransitionTime: metav1.Now(),
+			}}
+		})).Should(Succeed())
+
+		timedOut, err := r.checkUpgradeTimeout(ctx, bmcVersion)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(timedOut).To(BeFalse())
+	})
+})
+
+var _ = Describe("BMCVersion reset persistence", func() {
+	// completeReset persists a settled reset condition and returns the resulting BMCVersion.
+	completeReset := func(ctx SpecContext, conditionType string) *baseboardv1alpha1.BMCVersion {
+		bmcVersion := &baseboardv1alpha1.BMCVersion{
+			ObjectMeta: metav1.ObjectMeta{
+				GenerateName: "reset-",
+				Annotations:  map[string]string{constants.OperationAnnotation: constants.OperationAnnotationIgnore},
+			},
+			Spec: baseboardv1alpha1.BMCVersionSpec{
+				BMCRef: &v1.LocalObjectReference{Name: "no-such-bmc"},
+				BMCVersionTemplate: baseboardv1alpha1.BMCVersionTemplate{
+					VersionTemplate: api.VersionTemplate{Version: "1.0", Image: api.ImageSpec{URI: "1.0"}},
+				},
+			},
+		}
+		Expect(k8sClient.Create(ctx, bmcVersion)).To(Succeed())
+		DeferCleanup(k8sClient.Delete, bmcVersion)
+
+		Eventually(UpdateStatus(bmcVersion, func() {
+			bmcVersion.Status.State = baseboardv1alpha1.BMCVersionStateInProgress
+			bmcVersion.Status.UpgradeTask = &api.Task{URI: "/task/1", State: api.TaskState("Completed")}
+			bmcVersion.Status.Conditions = []metav1.Condition{{
+				Type:               conditionType,
+				Status:             metav1.ConditionFalse,
+				Reason:             constants.ReasonResetIssued,
+				Message:            "issued",
+				LastTransitionTime: metav1.Now(),
+			}}
+		})).Should(Succeed())
+		Expect(k8sClient.Get(ctx, client.ObjectKeyFromObject(bmcVersion), bmcVersion)).To(Succeed())
+
+		r := &BMCVersionReconciler{Client: k8sClient, Conditions: conditionutils.NewAccessor(conditionutils.AccessorOptions{})}
+		ok, err := r.resetBMC(ctx, bmcVersion, &metalv1alpha1.BMC{}, conditionType)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(ok).To(BeFalse())
+
+		Expect(k8sClient.Get(ctx, client.ObjectKeyFromObject(bmcVersion), bmcVersion)).To(Succeed())
+		return bmcVersion
+	}
+
+	It("keeps the upgrade task when the post-upgrade reset completes", func(ctx SpecContext) {
+		bmcVersion := completeReset(ctx, constants.ConditionVersionUpgradeReboot)
+		Expect(bmcVersion.Status.UpgradeTask).To(HaveField("URI", "/task/1"))
+	})
+})
