@@ -702,6 +702,7 @@ func (r *BMCVersionReconciler) handleFailedState(
 		bmcVersionBase := bmcVersion.DeepCopy()
 		bmcVersion.Status.FailedAttempts = 0
 		bmcVersion.Status.State = baseboardv1alpha1.BMCVersionStatePending
+		bmcVersion.Status.UpgradeTask = nil
 		bmcVersion.Status.ObservedGeneration = bmcVersion.Generation
 		annotations := bmcVersion.GetAnnotations()
 
@@ -751,6 +752,7 @@ func (r *BMCVersionReconciler) handleFailedState(
 			}
 			bmcVersionBase := bmcVersion.DeepCopy()
 			bmcVersion.Status.State = baseboardv1alpha1.BMCVersionStatePending
+			bmcVersion.Status.UpgradeTask = nil
 			bmcVersion.Status.ObservedGeneration = bmcVersion.Generation
 			retryCondition, err := utils.GetCondition(r.Conditions, bmcVersion.Status.Conditions, constants.ConditionRetryOfFailedResourceIssued)
 			if err != nil {
@@ -1004,7 +1006,7 @@ func (r *BMCVersionReconciler) resetBMC(ctx context.Context, bmcVersion *baseboa
 			return utils.BMCHasPendingReset(bmcObj), nil
 		},
 		Persist: func(ctx context.Context) error {
-			return r.patchBMCVersionStatusAndCondition(ctx, bmcVersion, bmcVersion.Status.State, nil, condition)
+			return r.patchBMCVersionStatusAndCondition(ctx, bmcVersion, bmcVersion.Status.State, bmcVersion.Status.UpgradeTask, condition)
 		},
 	})
 }

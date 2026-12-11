@@ -1119,3 +1119,49 @@ var _ = Describe("BMCVersion upgrade timeout", func() {
 		Expect(timedOut).To(BeFalse())
 	})
 })
+
+var _ = Describe("BMCVersion reset persistence", func() {
+	// completeReset persists a settled reset condition and returns the resulting BMCVersion.
+	completeReset := func(ctx SpecContext, conditionType string) *baseboardv1alpha1.BMCVersion {
+		bmcVersion := &baseboardv1alpha1.BMCVersion{
+			ObjectMeta: metav1.ObjectMeta{
+				GenerateName: "reset-",
+				Annotations:  map[string]string{constants.OperationAnnotation: constants.OperationAnnotationIgnore},
+			},
+			Spec: baseboardv1alpha1.BMCVersionSpec{
+				BMCRef: &v1.LocalObjectReference{Name: "no-such-bmc"},
+				BMCVersionTemplate: baseboardv1alpha1.BMCVersionTemplate{
+					VersionTemplate: api.VersionTemplate{Version: "1.0", Image: api.ImageSpec{URI: "1.0"}},
+				},
+			},
+		}
+		Expect(k8sClient.Create(ctx, bmcVersion)).To(Succeed())
+		DeferCleanup(k8sClient.Delete, bmcVersion)
+
+		Eventually(UpdateStatus(bmcVersion, func() {
+			bmcVersion.Status.State = baseboardv1alpha1.BMCVersionStateInProgress
+			bmcVersion.Status.UpgradeTask = &api.Task{URI: "/task/1", State: api.TaskState("Completed")}
+			bmcVersion.Status.Conditions = []metav1.Condition{{
+				Type:               conditionType,
+				Status:             metav1.ConditionFalse,
+				Reason:             constants.ReasonResetIssued,
+				Message:            "issued",
+				LastTransitionTime: metav1.Now(),
+			}}
+		})).Should(Succeed())
+		Expect(k8sClient.Get(ctx, client.ObjectKeyFromObject(bmcVersion), bmcVersion)).To(Succeed())
+
+		r := &BMCVersionReconciler{Client: k8sClient, Conditions: conditionutils.NewAccessor(conditionutils.AccessorOptions{})}
+		ok, err := r.resetBMC(ctx, bmcVersion, &metalv1alpha1.BMC{}, conditionType)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(ok).To(BeFalse())
+
+		Expect(k8sClient.Get(ctx, client.ObjectKeyFromObject(bmcVersion), bmcVersion)).To(Succeed())
+		return bmcVersion
+	}
+
+	It("keeps the upgrade task when the post-upgrade reset completes", func(ctx SpecContext) {
+		bmcVersion := completeReset(ctx, constants.ConditionVersionUpgradeReboot)
+		Expect(bmcVersion.Status.UpgradeTask).To(HaveField("URI", "/task/1"))
+	})
+})

@@ -564,6 +564,7 @@ func (r *BIOSVersionReconciler) processFailedState(ctx context.Context, bmcClien
 		biosVersionBase := biosVersion.DeepCopy()
 		biosVersion.Status.FailedAttempts = 0
 		biosVersion.Status.State = systemv1alpha1.BIOSVersionStatePending
+		biosVersion.Status.UpgradeTask = nil
 		biosVersion.Status.ObservedGeneration = biosVersion.Generation
 		annotations := biosVersion.GetAnnotations()
 		retryCondition, err := utils.GetCondition(r.Conditions, biosVersion.Status.Conditions, constants.ConditionRetryOfFailedResourceIssued)
@@ -613,6 +614,7 @@ func (r *BIOSVersionReconciler) processFailedState(ctx context.Context, bmcClien
 			}
 			biosVersionBase := biosVersion.DeepCopy()
 			biosVersion.Status.State = systemv1alpha1.BIOSVersionStatePending
+			biosVersion.Status.UpgradeTask = nil
 			biosVersion.Status.ObservedGeneration = biosVersion.Generation
 			retryCondition, err := utils.GetCondition(r.Conditions, biosVersion.Status.Conditions, constants.ConditionRetryOfFailedResourceIssued)
 			if err != nil {
