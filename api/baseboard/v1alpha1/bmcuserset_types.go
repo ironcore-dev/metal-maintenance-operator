@@ -67,6 +67,8 @@ type FactoryAccount struct {
 	// UserNames is an explicit list of factory account usernames to act on.
 	// When empty, the username is read from the BMCSecret referenced by
 	// BMCUser.Status.BootstrapSecretRef (the credential the BMC shipped with).
+	// +listType=atomic
+	// +kubebuilder:validation:items:MinLength=1
 	// +optional
 	UserNames []string `json:"userNames,omitempty"`
 

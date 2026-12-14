@@ -82,6 +82,13 @@ spec:
                     type: string
                 type: object
                 x-kubernetes-map-type: atomic
+              factoryUserName:
+                description: |-
+                  FactoryUserName, when non-empty, identifies the factory/vendor account this
+                  rotation targets. The rotation controller changes this account's password
+                  rather than the owner BMCUser's password, and runs the connection test as
+                  this user. Set only for TriggerReason=FactoryBootstrap rotations.
+                type: string
               type:
                 description: Type is the rotation strategy used for this rotation
                   event.

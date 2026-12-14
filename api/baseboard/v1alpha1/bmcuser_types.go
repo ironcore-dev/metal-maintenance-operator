@@ -110,6 +110,14 @@ type BMCUserStatus struct {
 	// once the FactoryBootstrap rotation succeeds.
 	// +optional
 	FactoryAccountHandled bool `json:"factoryAccountHandled,omitempty"`
+
+	// OriginalFactorySecretRef references the break-glass BMCSecret containing the original
+	// factory credential captured before FactoryBootstrap rotation began. Written once by the
+	// BMCUserSet controller before the rotation object is created, so the original credential
+	// is always recoverable even if the rotation fails. Protected from pruning.
+	// Cleared when the rotation succeeds and RetainCredential=false.
+	// +optional
+	OriginalFactorySecretRef *v1.LocalObjectReference `json:"originalFactorySecretRef,omitempty"`
 }
 
 // +kubebuilder:object:root=true

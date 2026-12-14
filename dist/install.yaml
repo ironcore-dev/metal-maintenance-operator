@@ -2782,6 +2782,13 @@ spec:
                     type: string
                 type: object
                 x-kubernetes-map-type: atomic
+              factoryUserName:
+                description: |-
+                  FactoryUserName, when non-empty, identifies the factory/vendor account this
+                  rotation targets. The rotation controller changes this account's password
+                  rather than the owner BMCUser's password, and runs the connection test as
+                  this user. Set only for TriggerReason=FactoryBootstrap rotations.
+                type: string
               type:
                 description: Type is the rotation strategy used for this rotation
                   event.
@@ -3178,6 +3185,25 @@ spec:
                 description: LastRotation is the timestamp of the last password rotation.
                 format: date-time
                 type: string
+              originalFactorySecretRef:
+                description: |-
+                  OriginalFactorySecretRef references the break-glass BMCSecret containing the original
+                  factory credential captured before FactoryBootstrap rotation began. Written once by the
+                  BMCUserSet controller before the rotation object is created, so the original credential
+                  is always recoverable even if the rotation fails. Protected from pruning.
+                  Cleared when the rotation succeeds and RetainCredential=false.
+                properties:
+                  name:
+                    default: ""
+                    description: |-
+                      Name of the referent.
+                      This field is effectively required, but due to backwards compatibility is
+                      allowed to be empty. Instances of this type with an empty value here are
+                      almost certainly wrong.
+                      More info: https://kubernetes.io/docs/concepts/overview/working-with-objects/names/#names
+                    type: string
+                type: object
+                x-kubernetes-map-type: atomic
               passwordExpiration:
                 description: PasswordExpiration is the timestamp when the password
                   will expire.
@@ -3335,8 +3361,10 @@ spec:
                       When empty, the username is read from the BMCSecret referenced by
                       BMCUser.Status.BootstrapSecretRef (the credential the BMC shipped with).
                     items:
+                      minLength: 1
                       type: string
                     type: array
+                    x-kubernetes-list-type: atomic
                 type: object
               rotationStrategy:
                 default: DualAccount

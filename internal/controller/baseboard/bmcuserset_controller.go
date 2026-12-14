@@ -21,6 +21,7 @@ import (
 	"github.com/ironcore-dev/metal-operator/bmc"
 	"github.com/ironcore-dev/metal-operator/pkg/bmcutils"
 	corev1 "k8s.io/api/core/v1"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	apimeta "k8s.io/apimachinery/pkg/api/meta"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/labels"
@@ -61,6 +62,28 @@ const (
 	// rotation recording it in Status.NewSecretRef, closing a race where the secret
 	// could otherwise be deleted while the rotation is still in progress.
 	rotationNameLabel = "baseboard.metal.ironcore.dev/bmcuserrotation-name"
+
+	// factoryRotationFinalizedAnnotation is set on a BMCUserRotation after its credential
+	// and bootstrap-secret cleanup has been completed by completeOneFactoryRotation.
+	factoryRotationFinalizedAnnotation = "baseboard.metal.ironcore.dev/factory-rotation-finalized"
+
+	// factoryRotationLabel is stamped on a BMCUserRotation at creation time to mark it as
+	// a FactoryBootstrap rotation. Using a label (set at object creation) in addition to
+	// Status.TriggerReason (patched afterward) closes the race window between Create and
+	// the status patch where the rotation would otherwise be treated as an operator rotation
+	// by hasPeerRotationInFlight and findPeerWithSecret.
+	factoryRotationLabel = "baseboard.metal.ironcore.dev/factory-rotation"
+
+	// bmcNameAnnotation is stamped on a FactoryBootstrap BMCUserRotation so it can be located
+	// by BMC name + factory username even after the active admin changes.
+	// An annotation is used (not a label) because BMC names can exceed the 63-character
+	// Kubernetes label-value limit.
+	bmcNameAnnotation = "baseboard.metal.ironcore.dev/bmc-name"
+
+	// originalFactorySecretAnnotation records the name of the original break-glass BMCSecret
+	// on the factory rotation object itself. This allows completeOneFactoryRotation to find
+	// the right secret even if the active admin changes between creation and completion.
+	originalFactorySecretAnnotation = "baseboard.metal.ironcore.dev/original-factory-secret"
 )
 
 // BMCUserSetReconciler reconciles a BMCUserSet object.
@@ -128,6 +151,7 @@ func (r *BMCUserSetReconciler) resolveManufacturer(ctx context.Context, bmcObj *
 // +kubebuilder:rbac:groups=baseboard.metal.ironcore.dev,resources=bmcusersets/finalizers,verbs=update
 // +kubebuilder:rbac:groups=baseboard.metal.ironcore.dev,resources=bmcusers,verbs=get;list;watch;create;update;patch;delete
 // +kubebuilder:rbac:groups=baseboard.metal.ironcore.dev,resources=bmcusers/status,verbs=get;update;patch
+// +kubebuilder:rbac:groups=baseboard.metal.ironcore.dev,resources=bmcuserrotations,verbs=get;list;watch;patch
 // +kubebuilder:rbac:groups=metal.ironcore.dev,resources=bmcs,verbs=get;list;watch
 // +kubebuilder:rbac:groups=metal.ironcore.dev,resources=servers,verbs=get;list;watch;update;patch
 // +kubebuilder:rbac:groups=metal.ironcore.dev,resources=servers/status,verbs=get;update;patch
@@ -884,22 +908,77 @@ func (r *BMCUserSetReconciler) handleFactoryAccountDisable(ctx context.Context, 
 
 // handleFactoryAccountRotate creates a FactoryBootstrap BMCUserRotation, then on its success
 // labels/deletes the resulting BMCSecret and marks FactoryAccountHandled=true.
+// When multiple factory userNames are configured, each is rotated one at a time in order.
 func (r *BMCUserSetReconciler) handleFactoryAccountRotate(ctx context.Context, set *baseboardv1alpha1.BMCUserSet, bmcObj *metalv1alpha1.BMC, activeAdmin *baseboardv1alpha1.BMCUser, users []baseboardv1alpha1.BMCUser) error {
 	rotationList := &baseboardv1alpha1.BMCUserRotationList{}
 	if err := r.List(ctx, rotationList); err != nil {
 		return fmt.Errorf("BMC %s: failed to list BMCUserRotations: %w", bmcObj.Name, err)
 	}
 
-	factoryRotation := r.findFactoryRotation(rotationList, activeAdmin.Name)
-	if factoryRotation == nil {
-		return r.createFactoryRotation(ctx, set, bmcObj, users, activeAdmin)
+	// Resolve factory usernames and bootstrap credentials.
+	factoryUserNames := set.Spec.FactoryAccount.UserNames
+	var bootstrapUserName, bootstrapPassword string
+	if activeAdmin.Status.BootstrapSecretRef != nil {
+		bootstrapSecret := &metalv1alpha1.BMCSecret{}
+		if err := r.Get(ctx, client.ObjectKey{Name: activeAdmin.Status.BootstrapSecretRef.Name}, bootstrapSecret); err != nil {
+			return fmt.Errorf("BMC %s: failed to get bootstrap BMCSecret: %w", bmcObj.Name, err)
+		}
+		u, p, err := bmcutils.GetBMCCredentialsFromSecret(bootstrapSecret)
+		if err != nil {
+			return fmt.Errorf("BMC %s: failed to read bootstrap credentials: %w", bmcObj.Name, err)
+		}
+		bootstrapUserName, bootstrapPassword = u, p
+	}
+	if len(factoryUserNames) == 0 {
+		if bootstrapUserName == "" {
+			return fmt.Errorf("BMC %s: no factory userNames configured and no bootstrap secret available; cannot rotate factory account", bmcObj.Name)
+		}
+		factoryUserNames = []string{bootstrapUserName}
 	}
 
-	if factoryRotation.Status.Phase != baseboardv1alpha1.BMCUserRotationPhaseSucceeded {
-		return nil
+	operatorNames := make(map[string]bool, len(users))
+	for _, u := range users {
+		operatorNames[u.Spec.UserName] = true
 	}
 
-	return r.completeFactoryRotation(ctx, set, bmcObj, activeAdmin, factoryRotation, rotationList)
+	log := ctrl.LoggerFrom(ctx)
+	for _, factoryUserName := range factoryUserNames {
+		if factoryUserName == "" {
+			continue
+		}
+		if operatorNames[factoryUserName] {
+			log.Info("Factory username matches an operator username; skipping factory rotation",
+				"BMC", bmcObj.Name, "FactoryUser", factoryUserName)
+			continue
+		}
+
+		rot := r.findFactoryRotationForUser(rotationList, bmcObj.Name, factoryUserName)
+		if rot == nil {
+			originalPwd := ""
+			if factoryUserName == bootstrapUserName {
+				originalPwd = bootstrapPassword
+			}
+			return r.createFactoryRotationForUser(ctx, set, bmcObj, activeAdmin, factoryUserName, originalPwd)
+		}
+		if rot.Status.Phase != baseboardv1alpha1.BMCUserRotationPhaseSucceeded {
+			return nil // in-flight, wait
+		}
+		// Complete this rotation (labels/deletes credential, cleans up bootstrap secret)
+		// but do NOT set FactoryAccountHandled yet — there may be more usernames to process.
+		if err := r.completeOneFactoryRotation(ctx, set, bmcObj, activeAdmin, rot, rotationList); err != nil {
+			return err
+		}
+		return nil // processed one; re-reconcile to handle the next username
+	}
+
+	// All factory usernames have a Succeeded+completed rotation — mark done.
+	userBase := activeAdmin.DeepCopy()
+	activeAdmin.Status.FactoryAccountHandled = true
+	activeAdmin.Status.OriginalFactorySecretRef = nil
+	if err := r.Status().Patch(ctx, activeAdmin, client.MergeFrom(userBase)); err != nil {
+		return fmt.Errorf("BMC %s: failed to set FactoryAccountHandled on BMCUser: %w", bmcObj.Name, err)
+	}
+	return nil
 }
 
 func (r *BMCUserSetReconciler) isVendorIgnored(ignoreVendors []string, manufacturer string) bool {
@@ -933,57 +1012,100 @@ func (r *BMCUserSetReconciler) allOperatorAdminsProven(users []baseboardv1alpha1
 	return true
 }
 
-func (r *BMCUserSetReconciler) findFactoryRotation(list *baseboardv1alpha1.BMCUserRotationList, adminName string) *baseboardv1alpha1.BMCUserRotation {
+func (r *BMCUserSetReconciler) findFactoryRotationForUser(list *baseboardv1alpha1.BMCUserRotationList, bmcName, factoryUserName string) *baseboardv1alpha1.BMCUserRotation {
 	for i := range list.Items {
 		rot := &list.Items[i]
-		if rot.Spec.BMCUserRef.Name == adminName &&
-			rot.Status.TriggerReason == baseboardv1alpha1.BMCUserRotationTriggerFactoryBootstrap {
+		if rot.Annotations[bmcNameAnnotation] == bmcName &&
+			rot.Status.TriggerReason == baseboardv1alpha1.BMCUserRotationTriggerFactoryBootstrap &&
+			rot.Spec.FactoryUserName == factoryUserName &&
+			rot.Annotations[factoryRotationFinalizedAnnotation] != "true" {
 			return rot
 		}
 	}
 	return nil
 }
 
-func (r *BMCUserSetReconciler) createFactoryRotation(
+func (r *BMCUserSetReconciler) createFactoryRotationForUser(
 	ctx context.Context,
 	set *baseboardv1alpha1.BMCUserSet,
 	bmcObj *metalv1alpha1.BMC,
-	users []baseboardv1alpha1.BMCUser,
 	activeAdmin *baseboardv1alpha1.BMCUser,
+	factoryUserName string,
+	originalPassword string,
 ) error {
+	if factoryUserName == "" {
+		return fmt.Errorf("BMC %s: empty factory username is not allowed", bmcObj.Name)
+	}
 	log := ctrl.LoggerFrom(ctx)
-	factoryUserNames := set.Spec.FactoryAccount.UserNames
-	if len(factoryUserNames) == 0 && activeAdmin.Status.BootstrapSecretRef != nil {
-		bootstrapSecret := &metalv1alpha1.BMCSecret{}
-		if err := r.Get(ctx, client.ObjectKey{Name: activeAdmin.Status.BootstrapSecretRef.Name}, bootstrapSecret); err != nil {
-			return fmt.Errorf("BMC %s: failed to get bootstrap BMCSecret: %w", bmcObj.Name, err)
+
+	// Persist the original factory credential as an immutable break-glass secret
+	// before creating the rotation object. This guarantees the original credential is
+	// always recoverable even if the connection test fails or the operator crashes.
+	// If OriginalFactorySecretRef is already set (crash-restart path), skip creation.
+	if activeAdmin.Status.OriginalFactorySecretRef == nil {
+		retainCredential := set.Spec.FactoryAccount.RetainCredential == nil || *set.Spec.FactoryAccount.RetainCredential
+		if retainCredential && originalPassword != "" {
+			sanitizedUser := strings.ToLower(strings.NewReplacer("_", "-", " ", "-").Replace(factoryUserName))
+			breakGlassName := bmcObj.Name + "-" + sanitizedUser + "-original-break-glass"
+			breakGlassSecret := &metalv1alpha1.BMCSecret{
+				ObjectMeta: metav1.ObjectMeta{
+					Name: breakGlassName,
+					Labels: map[string]string{
+						credentialRoleLabel: credentialRoleBreakGlass,
+					},
+				},
+			}
+			_, err := controllerutil.CreateOrPatch(ctx, r.Client, breakGlassSecret, func() error {
+				breakGlassSecret.Data = map[string][]byte{
+					metalv1alpha1.BMCSecretUsernameKeyName: []byte(factoryUserName),
+					metalv1alpha1.BMCSecretPasswordKeyName: []byte(originalPassword),
+				}
+				if breakGlassSecret.Immutable == nil {
+					breakGlassSecret.Immutable = func() *bool { v := true; return &v }()
+				}
+				return controllerutil.SetControllerReference(activeAdmin, breakGlassSecret, r.Scheme)
+			})
+			if err != nil {
+				return fmt.Errorf("BMC %s: failed to create original break-glass BMCSecret: %w", bmcObj.Name, err)
+			}
+
+			// Persist OriginalFactorySecretRef before creating the rotation so
+			// that a crash between here and rotation creation leaves a recoverable state.
+			userBase := activeAdmin.DeepCopy()
+			activeAdmin.Status.OriginalFactorySecretRef = &corev1.LocalObjectReference{Name: breakGlassName}
+			if err := r.Status().Patch(ctx, activeAdmin, client.MergeFrom(userBase)); err != nil {
+				return fmt.Errorf("BMC %s: failed to persist OriginalFactorySecretRef on BMCUser: %w", bmcObj.Name, err)
+			}
+			log.Info("Persisted original factory break-glass secret", "BMC", bmcObj.Name, "Secret", breakGlassName)
 		}
-		username, _, err := bmcutils.GetBMCCredentialsFromSecret(bootstrapSecret)
-		if err != nil {
-			return fmt.Errorf("BMC %s: failed to read bootstrap credentials: %w", bmcObj.Name, err)
-		}
-		factoryUserNames = []string{username}
 	}
 
-	operatorNames := make(map[string]bool, len(users))
-	for _, u := range users {
-		operatorNames[u.Spec.UserName] = true
+	// Create the rotation with FactoryUserName set so the rotation controller
+	// knows which account to change and which credential to connection-test.
+	annotations := map[string]string{
+		// bmcNameAnnotation allows lookup by BMC+factoryUserName even if the active admin changes.
+		// An annotation is used because BMC names can exceed the 63-char Kubernetes label-value limit.
+		bmcNameAnnotation: bmcObj.Name,
 	}
-	for _, fu := range factoryUserNames {
-		if operatorNames[fu] {
-			log.Info("Factory username matches an operator username; skipping factory rotation",
-				"BMC", bmcObj.Name, "FactoryUser", fu)
-			return nil
-		}
+	if activeAdmin.Status.OriginalFactorySecretRef != nil {
+		// Persist the original break-glass ref on the rotation so completeOneFactoryRotation
+		// can find it even if the active admin changes between creation and completion.
+		annotations[originalFactorySecretAnnotation] = activeAdmin.Status.OriginalFactorySecretRef.Name
 	}
-
 	rotation := &baseboardv1alpha1.BMCUserRotation{
 		ObjectMeta: metav1.ObjectMeta{
 			GenerateName: activeAdmin.Name + "-factory-",
+			// factoryRotationLabel marks this as a factory rotation at creation time,
+			// closing the race window between Create and the TriggerReason status patch.
+			Labels: map[string]string{
+				factoryRotationLabel: "true",
+			},
+			Annotations: annotations,
 		},
 		Spec: baseboardv1alpha1.BMCUserRotationSpec{
-			BMCUserRef: corev1.LocalObjectReference{Name: activeAdmin.Name},
-			Type:       baseboardv1alpha1.RotationStrategySingleAccount,
+			BMCUserRef:      corev1.LocalObjectReference{Name: activeAdmin.Name},
+			Type:            baseboardv1alpha1.RotationStrategySingleAccount,
+			FactoryUserName: factoryUserName,
 		},
 	}
 	if err := controllerutil.SetControllerReference(activeAdmin, rotation, r.Scheme); err != nil {
@@ -999,11 +1121,14 @@ func (r *BMCUserSetReconciler) createFactoryRotation(
 	if err := r.Status().Patch(ctx, rotation, client.MergeFrom(rotBase)); err != nil {
 		return fmt.Errorf("BMC %s: failed to record factory rotation trigger in status: %w", bmcObj.Name, err)
 	}
-	log.Info("Created FactoryBootstrap BMCUserRotation", "BMC", bmcObj.Name, "Rotation", rotation.Name)
+	log.Info("Created FactoryBootstrap BMCUserRotation", "BMC", bmcObj.Name, "Rotation", rotation.Name, "FactoryUser", factoryUserName)
 	return nil
 }
 
-func (r *BMCUserSetReconciler) completeFactoryRotation(
+// completeOneFactoryRotation handles credential labelling/cleanup after a single FactoryBootstrap
+// rotation succeeds.  It does NOT set FactoryAccountHandled; the caller does that once every
+// configured username has been processed.
+func (r *BMCUserSetReconciler) completeOneFactoryRotation(
 	ctx context.Context,
 	set *baseboardv1alpha1.BMCUserSet,
 	bmcObj *metalv1alpha1.BMC,
@@ -1018,15 +1143,50 @@ func (r *BMCUserSetReconciler) completeFactoryRotation(
 	}
 
 	if activeAdmin.Status.BootstrapSecretRef != nil {
-		if err := r.maybeDeleteBootstrapSecret(ctx, bmcObj, activeAdmin.Status.BootstrapSecretRef.Name, rotationList); err != nil {
+		if err := r.maybeDeleteBootstrapSecret(ctx, bmcObj, activeAdmin, activeAdmin.Status.BootstrapSecretRef.Name, rotationList); err != nil {
 			return err
 		}
 	}
 
-	userBase := activeAdmin.DeepCopy()
-	activeAdmin.Status.FactoryAccountHandled = true
-	if err := r.Status().Patch(ctx, activeAdmin, client.MergeFrom(userBase)); err != nil {
-		return fmt.Errorf("BMC %s: failed to set FactoryAccountHandled on BMCUser: %w", bmcObj.Name, err)
+	// Clean up the original break-glass secret when RetainCredential=false (the new
+	// break-glass from handleFactoryRotationCredential is already deleted in that case).
+	// When RetainCredential=true (the default) both original and new secrets are kept.
+	//
+	// Use the ref persisted on the rotation (originalFactorySecretAnnotation) rather than
+	// activeAdmin.Status.OriginalFactorySecretRef: the active admin may have changed between
+	// rotation creation and completion, so the annotation is the authoritative source.
+	retainCredential := set.Spec.FactoryAccount.RetainCredential == nil || *set.Spec.FactoryAccount.RetainCredential
+	if !retainCredential {
+		origSecretName := rotation.Annotations[originalFactorySecretAnnotation]
+		if origSecretName == "" {
+			// Fall back to activeAdmin for older rotations created before this annotation existed.
+			if activeAdmin.Status.OriginalFactorySecretRef != nil {
+				origSecretName = activeAdmin.Status.OriginalFactorySecretRef.Name
+			}
+		}
+		if origSecretName != "" {
+			origSecret := &metalv1alpha1.BMCSecret{}
+			if err := r.Get(ctx, client.ObjectKey{Name: origSecretName}, origSecret); err != nil {
+				if !apierrors.IsNotFound(err) {
+					return fmt.Errorf("BMC %s: failed to get original break-glass BMCSecret for cleanup: %w", bmcObj.Name, err)
+				}
+			} else {
+				if err := r.Delete(ctx, origSecret); client.IgnoreNotFound(err) != nil {
+					return fmt.Errorf("BMC %s: failed to delete original break-glass BMCSecret: %w", bmcObj.Name, err)
+				}
+			}
+		}
+	}
+
+	// Mark the rotation as finalized so subsequent reconciles skip it in
+	// findFactoryRotationForUser and do not re-block the multi-username loop.
+	rotBase := rotation.DeepCopy()
+	if rotation.Annotations == nil {
+		rotation.Annotations = make(map[string]string)
+	}
+	rotation.Annotations[factoryRotationFinalizedAnnotation] = "true"
+	if err := r.Patch(ctx, rotation, client.MergeFrom(rotBase)); err != nil {
+		return fmt.Errorf("BMC %s: failed to annotate factory rotation as finalized: %w", bmcObj.Name, err)
 	}
 	return nil
 }
@@ -1039,6 +1199,9 @@ func (r *BMCUserSetReconciler) handleFactoryRotationCredential(
 ) error {
 	newSecret := &metalv1alpha1.BMCSecret{}
 	if err := r.Get(ctx, client.ObjectKey{Name: secretName}, newSecret); err != nil {
+		if !apierrors.IsNotFound(err) {
+			return fmt.Errorf("BMC %s: failed to get factory rotation BMCSecret for credential handling: %w", bmcObj.Name, err)
+		}
 		return nil // already gone — nothing to do
 	}
 	retainCredential := set.Spec.FactoryAccount.RetainCredential == nil || *set.Spec.FactoryAccount.RetainCredential
@@ -1064,6 +1227,7 @@ func (r *BMCUserSetReconciler) handleFactoryRotationCredential(
 func (r *BMCUserSetReconciler) maybeDeleteBootstrapSecret(
 	ctx context.Context,
 	bmcObj *metalv1alpha1.BMC,
+	activeAdmin *baseboardv1alpha1.BMCUser,
 	bootstrapSecretName string,
 	rotationList *baseboardv1alpha1.BMCUserRotationList,
 ) error {
@@ -1077,6 +1241,12 @@ func (r *BMCUserSetReconciler) maybeDeleteBootstrapSecret(
 				break
 			}
 		}
+	}
+	// Guard: do not delete if the bootstrap secret is also the original break-glass
+	// (they are usually different objects, but protect against accidental overlap).
+	if !inUse && activeAdmin.Status.OriginalFactorySecretRef != nil &&
+		activeAdmin.Status.OriginalFactorySecretRef.Name == bootstrapSecretName {
+		inUse = true
 	}
 	if inUse {
 		return nil

@@ -147,8 +147,10 @@ spec:
                       When empty, the username is read from the BMCSecret referenced by
                       BMCUser.Status.BootstrapSecretRef (the credential the BMC shipped with).
                     items:
+                      minLength: 1
                       type: string
                     type: array
+                    x-kubernetes-list-type: atomic
                 type: object
               rotationStrategy:
                 default: DualAccount
