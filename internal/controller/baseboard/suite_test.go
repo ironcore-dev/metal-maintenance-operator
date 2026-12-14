@@ -17,6 +17,7 @@ import (
 	baseboardv1alpha1 "github.com/ironcore-dev/metal-maintenance-operator/api/baseboard/v1alpha1"
 	maintenancev1alpha1 "github.com/ironcore-dev/metal-maintenance-operator/api/maintenance/v1alpha1"
 	systemv1alpha1 "github.com/ironcore-dev/metal-maintenance-operator/api/system/v1alpha1"
+	"github.com/ironcore-dev/metal-maintenance-operator/internal/cmd/dns"
 	"github.com/ironcore-dev/metal-maintenance-operator/internal/constants"
 	maintenancectrl "github.com/ironcore-dev/metal-maintenance-operator/internal/controller/maintenance"
 	"github.com/ironcore-dev/metal-maintenance-operator/internal/testutil/simcontrollers"
@@ -212,6 +213,18 @@ func SetupTest(redfishMockServers []netip.AddrPort) *corev1.Namespace {
 				BasicAuth:            true,
 			},
 			ResyncInterval: 10 * time.Millisecond,
+		}).SetupWithManager(k8sManager)).To(Succeed())
+
+		dnsTemplate, err := dns.LoadTemplate(filepath.Join(
+			modutils.Dir("github.com/ironcore-dev/metal-maintenance-operator", "test", "data"),
+			"dns_record_template.yaml",
+		))
+		Expect(err).NotTo(HaveOccurred())
+		Expect((&BMCDNSRecordReconciler{
+			Client:            k8sManager.GetClient(),
+			Scheme:            k8sManager.GetScheme(),
+			ManagerNamespace:  ns.Name,
+			DNSRecordTemplate: dnsTemplate,
 		}).SetupWithManager(k8sManager)).To(Succeed())
 
 		// simcontrollers.BMCReconciler/ServerReconciler mimic metal-operator's real

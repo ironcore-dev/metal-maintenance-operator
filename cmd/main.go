@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"github.com/ironcore-dev/metal-maintenance-operator/internal/cli"
+	"github.com/ironcore-dev/metal-maintenance-operator/internal/cmd/dns"
 	"github.com/ironcore-dev/metal-maintenance-operator/internal/configloader"
 	"github.com/ironcore-dev/metal-maintenance-operator/internal/controller/config"
 	"github.com/ironcore-dev/metal-maintenance-operator/internal/ignition"
@@ -230,6 +231,11 @@ func main() {
 	flag.DurationVar(&minBMCResetInterval, "min-bmc-reset-interval", 24*time.Hour,
 		"Minimum time that must have passed since a BMC's last completed reset to reissue another reset.")
 
+	var dnsRecordTemplatePath string
+	flag.StringVar(&dnsRecordTemplatePath, "dns-record-template-path", "",
+		"Path to the DNS record template file. When set, a DNS record is created for each BMC using the template. "+
+			"The template is a Go text/template that produces any Kubernetes resource YAML targeting a DNS CRD.")
+
 	// FirmwareUpdate ConfigMap flags. When --firmwareupdate-config-name is
 	// set, a live-reloading configloader.Loader watches the named ConfigMap
 	// and the FirmwareUpdateReconciler prefers its values over its own
@@ -359,7 +365,16 @@ func main() {
 		}
 	}
 
-	// if the enable-http2 flag is false (the default), http/2 should be disabled
+	dnsRecordTemplate := ""
+	if dnsRecordTemplatePath != "" {
+		var err error
+		dnsRecordTemplate, err = dns.LoadTemplate(dnsRecordTemplatePath)
+		if err != nil {
+			setupLog.Error(err, "Unable to load DNS record template")
+			os.Exit(1)
+		}
+		setupLog.Info("Loaded DNS record template", "path", dnsRecordTemplatePath)
+	}
 	// due to its vulnerabilities. More specifically, disabling http/2 will
 	// prevent from being vulnerable to the HTTP/2 Stream Cancellation and
 	// Rapid Reset CVEs. For more information see:
@@ -843,6 +858,19 @@ func main() {
 	}).SetupWithManager(mgr); err != nil {
 		setupLog.Error(err, "Failed to create BMCUserRotation controller")
 		os.Exit(1)
+	}
+
+	if dnsRecordTemplate != "" {
+		if err = (&baseboardctrl.BMCDNSRecordReconciler{
+			Client:            mgr.GetClient(),
+			Scheme:            mgr.GetScheme(),
+			ManagerNamespace:  managerNamespace,
+			DNSRecordTemplate: dnsRecordTemplate,
+		}).SetupWithManager(mgr); err != nil {
+			setupLog.Error(err, "Unable to create BMCDNSRecord controller")
+			os.Exit(1)
+		}
+		setupLog.Info("Enabled BMC DNS record creation")
 	}
 	// +kubebuilder:scaffold:builder
 
