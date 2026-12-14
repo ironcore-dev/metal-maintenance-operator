@@ -46,11 +46,11 @@ help: ## Display this help.
 
 .PHONY: manifests
 manifests: controller-gen ## Generate WebhookConfiguration, ClusterRole and CustomResourceDefinition objects.
-	"$(CONTROLLER_GEN)" rbac:roleName=manager-role crd webhook paths="./api/..." paths="./internal/..." output:crd:artifacts:config=config/crd/bases
+	GOWORK=off "$(CONTROLLER_GEN)" rbac:roleName=manager-role crd webhook paths="./api/..." paths="./internal/..." output:crd:artifacts:config=config/crd/bases
 
 .PHONY: generate
 generate: controller-gen ## Generate code containing DeepCopy, DeepCopyInto, and DeepCopyObject method implementations.
-	"$(CONTROLLER_GEN)" object:headerFile="hack/boilerplate.go.txt" paths="./api/..."
+	GOWORK=off "$(CONTROLLER_GEN)" object:headerFile="hack/boilerplate.go.txt" paths="./api/..."
 
 .PHONY: fmt
 fmt: goimports ## Run goimports against code.
@@ -133,7 +133,19 @@ check-gen: generate manifests docs helm add-license fmt ## Check that generated 
 
 .PHONY: docs
 docs: crd-ref-docs ## Run go generate to generate API reference documentation.
-	"$(CRD_REF_DOCS)" --source-path=./api --config=./hack/api-reference/config.yaml --renderer=markdown --output-path=./docs/api-reference/api.md
+	$(eval WORKTREE_GOWORK := $(shell \
+		GOWORK_SRC=$$(realpath "$$(git rev-parse --git-common-dir)/../go.work" 2>/dev/null); \
+		if [ -f "$$GOWORK_SRC" ] && [ "$$(realpath .)" != "$$(dirname $$GOWORK_SRC)" ]; then \
+			TMPFILE=$$(mktemp /tmp/go.work.XXXXXX); \
+			REPODIR=$$(realpath "$$(dirname $$GOWORK_SRC)"); \
+			printf 'go 1.27.0\n\nuse (\n' > $$TMPFILE; \
+			printf '\t%s\n' "$$(realpath .)" >> $$TMPFILE; \
+			awk '/^\s*use\s*\(/{f=1;next} f && /^\s*\)\s*$$/{f=0;next} f && /^\s*\.\.\//{ sub(/^\s*\.\.\//, "\t'"$$REPODIR"'/../"); print }' $$GOWORK_SRC >> $$TMPFILE; \
+			printf ')\n' >> $$TMPFILE; \
+			echo $$TMPFILE; \
+		else echo off; fi))
+	GOWORK=$(WORKTREE_GOWORK) "$(CRD_REF_DOCS)" --source-path=./api --config=./hack/api-reference/config.yaml --renderer=markdown --output-path=./docs/api-reference/api.md
+	$(if $(filter-out off,$(WORKTREE_GOWORK)), rm -f $(WORKTREE_GOWORK))
 
 .PHONY: build
 build: manifests generate fmt vet ## Build manager binary.

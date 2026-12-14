@@ -426,7 +426,9 @@ func (r *BMCUserReconciler) ensureBMCUserRotation(ctx context.Context, user *bas
 	for _, rot := range rotationList.Items {
 		if rot.Spec.BMCUserRef.Name == user.Name &&
 			rot.Status.Phase != baseboardv1alpha1.BMCUserRotationPhaseSucceeded &&
-			rot.Status.Phase != baseboardv1alpha1.BMCUserRotationPhaseFailed {
+			rot.Status.Phase != baseboardv1alpha1.BMCUserRotationPhaseFailed &&
+			rot.Status.TriggerReason != baseboardv1alpha1.BMCUserRotationTriggerFactoryBootstrap &&
+			rot.Labels[factoryRotationLabel] != "true" {
 			log.V(1).Info("Rotation already in flight, skipping", "BMCUserRotation", rot.Name)
 			return ctrl.Result{}, nil
 		}
@@ -527,7 +529,8 @@ func (r *BMCUserReconciler) hasPeerRotationInFlight(ctx context.Context, user *b
 	for _, rot := range rotations {
 		if rot.Status.Phase != baseboardv1alpha1.BMCUserRotationPhaseSucceeded &&
 			rot.Status.Phase != baseboardv1alpha1.BMCUserRotationPhaseFailed &&
-			rot.Status.TriggerReason != baseboardv1alpha1.BMCUserRotationTriggerFactoryBootstrap {
+			rot.Status.TriggerReason != baseboardv1alpha1.BMCUserRotationTriggerFactoryBootstrap &&
+			rot.Labels[factoryRotationLabel] != "true" {
 			inFlight[rot.Spec.BMCUserRef.Name] = true
 		}
 	}

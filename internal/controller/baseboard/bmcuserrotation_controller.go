@@ -389,11 +389,15 @@ func (r *BMCUserRotationReconciler) findPeerWithSecret(ctx context.Context, user
 	}
 	// Build a set of BMCUser names that have an active (non-terminal) rotation.
 	// FactoryBootstrap rotations are excluded, consistent with hasPeerRotationInFlight.
+	// The factoryRotationLabel check closes the race window between Create and the
+	// TriggerReason status patch, where the rotation would otherwise be treated as
+	// an operator rotation and incorrectly block the peer admin.
 	activePeers := make(map[string]bool)
 	for _, rot := range rotationList.Items {
 		if rot.Status.Phase != baseboardv1alpha1.BMCUserRotationPhaseSucceeded &&
 			rot.Status.Phase != baseboardv1alpha1.BMCUserRotationPhaseFailed &&
-			rot.Status.TriggerReason != baseboardv1alpha1.BMCUserRotationTriggerFactoryBootstrap {
+			rot.Status.TriggerReason != baseboardv1alpha1.BMCUserRotationTriggerFactoryBootstrap &&
+			rot.Labels[factoryRotationLabel] != "true" {
 			activePeers[rot.Spec.BMCUserRef.Name] = true
 		}
 	}

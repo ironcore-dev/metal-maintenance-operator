@@ -66,6 +66,17 @@ const (
 	// factoryRotationFinalizedAnnotation is set on a BMCUserRotation after its credential
 	// and bootstrap-secret cleanup has been completed by completeOneFactoryRotation.
 	factoryRotationFinalizedAnnotation = "baseboard.metal.ironcore.dev/factory-rotation-finalized"
+
+	// factoryRotationLabel is stamped on a BMCUserRotation at creation time to mark it as
+	// a FactoryBootstrap rotation. Using a label (set at object creation) in addition to
+	// Status.TriggerReason (patched afterward) closes the race window between Create and
+	// the status patch where the rotation would otherwise be treated as an operator rotation
+	// by hasPeerRotationInFlight and findPeerWithSecret.
+	factoryRotationLabel = "baseboard.metal.ironcore.dev/factory-rotation"
+
+	// bmcNameLabel is stamped on a FactoryBootstrap BMCUserRotation so it can be located
+	// by BMC name + factory username even after the active admin changes.
+	bmcNameLabel = "baseboard.metal.ironcore.dev/bmc-name"
 )
 
 // BMCUserSetReconciler reconciles a BMCUserSet object.
@@ -934,7 +945,7 @@ func (r *BMCUserSetReconciler) handleFactoryAccountRotate(ctx context.Context, s
 			continue
 		}
 
-		rot := r.findFactoryRotationForUser(rotationList, activeAdmin.Name, factoryUserName)
+		rot := r.findFactoryRotationForUser(rotationList, bmcObj.Name, factoryUserName)
 		if rot == nil {
 			originalPwd := ""
 			if factoryUserName == bootstrapUserName {
@@ -994,10 +1005,10 @@ func (r *BMCUserSetReconciler) allOperatorAdminsProven(users []baseboardv1alpha1
 	return true
 }
 
-func (r *BMCUserSetReconciler) findFactoryRotationForUser(list *baseboardv1alpha1.BMCUserRotationList, adminName, factoryUserName string) *baseboardv1alpha1.BMCUserRotation {
+func (r *BMCUserSetReconciler) findFactoryRotationForUser(list *baseboardv1alpha1.BMCUserRotationList, bmcName, factoryUserName string) *baseboardv1alpha1.BMCUserRotation {
 	for i := range list.Items {
 		rot := &list.Items[i]
-		if rot.Spec.BMCUserRef.Name == adminName &&
+		if rot.Labels[bmcNameLabel] == bmcName &&
 			rot.Status.TriggerReason == baseboardv1alpha1.BMCUserRotationTriggerFactoryBootstrap &&
 			rot.Spec.FactoryUserName == factoryUserName &&
 			rot.Annotations[factoryRotationFinalizedAnnotation] != "true" {
@@ -1067,6 +1078,13 @@ func (r *BMCUserSetReconciler) createFactoryRotationForUser(
 	rotation := &baseboardv1alpha1.BMCUserRotation{
 		ObjectMeta: metav1.ObjectMeta{
 			GenerateName: activeAdmin.Name + "-factory-",
+			// factoryRotationLabel marks this as a factory rotation at creation time,
+			// closing the race window between Create and the TriggerReason status patch.
+			// bmcNameLabel allows lookup by BMC+factoryUserName even if the active admin changes.
+			Labels: map[string]string{
+				factoryRotationLabel: "true",
+				bmcNameLabel:         bmcObj.Name,
+			},
 		},
 		Spec: baseboardv1alpha1.BMCUserRotationSpec{
 			BMCUserRef:      corev1.LocalObjectReference{Name: activeAdmin.Name},
@@ -1152,6 +1170,9 @@ func (r *BMCUserSetReconciler) handleFactoryRotationCredential(
 ) error {
 	newSecret := &metalv1alpha1.BMCSecret{}
 	if err := r.Get(ctx, client.ObjectKey{Name: secretName}, newSecret); err != nil {
+		if !apierrors.IsNotFound(err) {
+			return fmt.Errorf("BMC %s: failed to get factory rotation BMCSecret for credential handling: %w", bmcObj.Name, err)
+		}
 		return nil // already gone — nothing to do
 	}
 	retainCredential := set.Spec.FactoryAccount.RetainCredential == nil || *set.Spec.FactoryAccount.RetainCredential
