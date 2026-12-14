@@ -12,9 +12,9 @@ import (
 	metalv1alpha1 "github.com/ironcore-dev/metal-operator/api/v1alpha1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/runtime"
+	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/controller/controllerutil"
-	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/yaml"
 )
 
@@ -59,6 +59,12 @@ func (r *BMCDNSRecordReconciler) Reconcile(ctx context.Context, req ctrl.Request
 	bmc := &metalv1alpha1.BMC{}
 	if err := r.Get(ctx, req.NamespacedName, bmc); err != nil {
 		return ctrl.Result{}, client.IgnoreNotFound(err)
+	}
+
+	// Wait until the BMC controller has populated the IP — a zero IP means
+	// the BMC has not finished its first reconcile cycle yet.
+	if bmc.Status.IP.IsZero() {
+		return ctrl.Result{}, nil
 	}
 
 	if err := r.createDNSRecord(ctx, bmc); err != nil {
