@@ -1,7 +1,7 @@
 # Readiness Gates
 
-Readiness gates let independent [`BMCSettings`](bmcsettings.md), [`BMCVersion`](bmcversion.md),
-[`BIOSVersion`](biosversion.md), and [`BIOSSettings`](biossettings.md) objects be chained into a deterministic,
+Readiness gates let independent [`BMCSettings`](baseboard/bmcsettings.md), [`BMCVersion`](baseboard/bmcversion.md),
+[`BIOSVersion`](system/biosversion.md), and [`BIOSSettings`](system/biossettings.md) objects be chained into a deterministic,
 manually-defined sequence — e.g. "upgrade the BMC firmware, then apply BMC settings, then upgrade the BIOS, then
 apply BIOS settings" — without any of them needing to know about each other directly. Semantics mirror Kubernetes
 `Pod.Spec.ReadinessGates`: each object can declare conditions that must be present (with a required status) on its
@@ -11,12 +11,20 @@ related `Server`(s) before it starts applying, and/or publish its own completion
 This is an optional, opt-in mechanism — resources with no `readinessGates`/`completionConditionType` configured
 behave exactly as described in their own concept pages, unaffected by any of this.
 
+## Not a `ServerReadinessRule`
+
+The fields on this page belong to MMO resources and sequence MMO operations. They do not directly add or remove taints. Indirectly, a metal-operator `ServerReadinessRule` consuming an MMO completion condition can add or remove a `NoBind` taint and affect claimability for claims without a matching toleration.
+
+[`ServerReadinessRule`](https://github.com/ironcore-dev/metal-operator/blob/main/api/v1alpha1/serverreadinessrule_types.go) is a separate cluster-scoped type owned by metal-operator. It watches conditions on `Server` objects and applies or removes the taint configured in its own spec. Its `BootstrapOnly` and `Continuous` modes control whether enforcement stops after the condition is first satisfied or continues throughout the server's lifecycle. Taints affect only claims that do not tolerate them.
+
+An MMO `completionConditionType` can also be consumed by a metal-operator `ServerReadinessRule`, but the rule is not required for the operation chain shown below. See the [IEP-0014 proposal](https://github.com/ironcore-dev/enhancements/pull/17) for the rule's availability-gating model.
+
 ## Key Points
 
 - Both fields come from the shared `ReadinessGating` struct, inlined into every resource's own template type
   (`BMCSettingsTemplate`, `BMCVersionTemplate`, `BIOSVersionTemplate`, `BIOSSettingsTemplate`) — so the `*Set`
-  variants ([`BMCSettingsSet`](bmcsettingsset.md), [`BMCVersionSet`](bmcversionset.md),
-  [`BIOSVersionSet`](biosversionset.md), [`BIOSSettingsSet`](biossettingsset.md)) propagate them to every child
+  variants ([`BMCSettingsSet`](baseboard/bmcsettingsset.md), [`BMCVersionSet`](baseboard/bmcversionset.md),
+  [`BIOSVersionSet`](system/biosversionset.md), [`BIOSSettingsSet`](system/biossettingsset.md)) propagate them to every child
   for free, just like any other template field.
 - `spec.readinessGates[]` is a list of `{type, requiredStatus}` pairs. `requiredStatus` defaults to `True` if
   omitted. A gate is satisfied only when a condition of the given `type` is present on the related `Server` with

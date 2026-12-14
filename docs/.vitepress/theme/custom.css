@@ -1,0 +1,180 @@
+:root {
+  --vp-home-hero-name-color: transparent;
+  --vp-home-hero-name-background: -webkit-linear-gradient(
+    120deg,
+    #3456fe 30%,
+    #41d1ff
+  );
+  --vp-home-hero-image-background-image: linear-gradient(
+    -45deg,
+    #3474fe 50%,
+    #47caff 50%
+  );
+  --vp-home-hero-image-filter: blur(44px);
+}
+
+@media (min-width: 640px) {
+  :root {
+    --vp-home-hero-image-filter: blur(56px);
+  }
+}
+
+@media (min-width: 960px) {
+  :root {
+    --vp-home-hero-image-filter: blur(68px);
+  }
+}
+
+.VPHero .VPImage {
+  filter: drop-shadow(-2px 4px 6px rgba(0, 0, 0, 0.2));
+  padding: 18px;
+}
+
+.Layout .VPHome {
+  margin-bottom: 0;
+}
+
+.mmo-home-section {
+  max-width: 1152px;
+  margin: 0 auto;
+  padding: 24px 24px 32px;
+}
+
+.mmo-eyebrow {
+  margin-bottom: 12px;
+  color: var(--vp-c-brand-1);
+  font-size: 12px;
+  font-weight: 700;
+  letter-spacing: 0.14em;
+}
+
+.mmo-home-section > h2 {
+  margin: 0;
+  border: 0;
+  font-size: clamp(28px, 4vw, 42px);
+  letter-spacing: -0.03em;
+}
+
+.mmo-lead {
+  max-width: none;
+  margin: 18px 0 32px;
+  color: var(--vp-c-text-2);
+  font-size: 18px;
+  line-height: 1.75;
+}
+
+.mmo-bridge {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
+  align-items: center;
+  gap: 24px;
+  padding: 32px;
+  border: 1px solid var(--vp-c-divider);
+  border-radius: 24px;
+  background:
+    radial-gradient(circle at 85% 15%, rgba(52, 86, 254, 0.12), transparent 42%),
+    var(--vp-c-bg-soft);
+  box-shadow: 0 18px 50px rgba(0, 0, 0, 0.06);
+}
+
+.mmo-operator-card {
+  padding: 24px;
+  border: 1px solid var(--vp-c-divider);
+  border-radius: 16px;
+  background: var(--vp-c-bg);
+}
+
+.mmo-operator-card h3,
+.mmo-workflow-step h3 {
+  margin: 8px 0;
+  font-size: 20px;
+}
+
+.mmo-operator-card p,
+.mmo-workflow-step p {
+  margin: 0;
+  color: var(--vp-c-text-2);
+  line-height: 1.6;
+}
+
+.mmo-card-label,
+.mmo-step-number {
+  color: var(--vp-c-brand-1);
+  font-size: 12px;
+  font-weight: 700;
+  letter-spacing: 0.12em;
+}
+
+.mmo-operator-card-accent {
+  border-color: var(--vp-c-brand-1);
+  box-shadow: inset 0 0 0 1px var(--vp-c-brand-1);
+}
+
+.mmo-connector {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  color: var(--vp-c-text-2);
+  font-size: 12px;
+  white-space: nowrap;
+}
+
+.mmo-connector-line {
+  width: 24px;
+  height: 1px;
+  background: var(--vp-c-brand-1);
+}
+
+.mmo-workflow {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 24px;
+  margin-top: 32px;
+}
+
+.mmo-workflow-step {
+  display: flex;
+  gap: 16px;
+  padding: 24px 0;
+  border-top: 2px solid var(--vp-c-divider);
+}
+
+.mmo-step-number {
+  flex: none;
+  padding-top: 3px;
+}
+
+@media (max-width: 768px) {
+  .mmo-home-section {
+    padding-bottom: 24px;
+  }
+
+  .mmo-bridge,
+  .mmo-workflow {
+    grid-template-columns: 1fr;
+  }
+
+  .mmo-bridge {
+    gap: 16px;
+    padding: 24px;
+  }
+
+  .mmo-connector {
+    justify-content: center;
+  }
+
+  .mmo-connector-line {
+    flex: 1;
+  }
+}
+
+@media (max-width: 480px) {
+  .mmo-home-section {
+    padding-right: 16px;
+    padding-left: 16px;
+  }
+
+  .mmo-lead {
+    font-size: 16px;
+  }
+}

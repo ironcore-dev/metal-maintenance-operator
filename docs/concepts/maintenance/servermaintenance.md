@@ -35,6 +35,10 @@ the lifecycle of a maintenance task, ensuring servers are properly taken offline
 7. The `metal-operator` transitions the `Server` back to its prior state. If additional `ServerMaintenance` objects are
    pending, the next one is processed.
 
+If `policy: OwnerApproval` and no `metal.ironcore.dev/maintenance-approved` label exists on the `ServerClaim`, this
+`ServerMaintenance` remains `Pending`, and the `Server` stays as is. Once the label is added, the `metal-operator`
+transitions the `Server` to `Maintenance`, and the maintenance operator performs the maintenance task.
+
 ## Example
 
 ```yaml
@@ -52,7 +56,3 @@ spec:
     name: server-foo
   locatorLED: Lit # or Blinking/Off
 ```
-
-If `policy: OwnerApproval` and no `metal.ironcore.dev/maintenance-approved` label exists on the `ServerClaim`, this
-`ServerMaintenance` remains `Pending`, and the `Server` stays as is. Once the label is added, the `metal-operator`
-transitions the `Server` to `Maintenance`, and the maintenance operator performs the maintenance task.

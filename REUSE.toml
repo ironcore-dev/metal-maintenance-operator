@@ -19,6 +19,8 @@ path = [
     "dist/**",
     "go.mod",
     "go.sum",
+    "package.json",
+    "package-lock.json",
     "REUSE.toml",
     "hack/**",
     "internal/hwmgr/mock/**",
@@ -42,10 +44,8 @@ SPDX-License-Identifier = "Apache-2.0"
 [[annotations]]
 path = [
     "docs/**",
-    "README.md",
-    "AGENTS.md",
-    "CLAUDE.md"
+    "**/*.md"
 ]
 precedence = "aggregate"
 SPDX-FileCopyrightText = "Contributors to the IronCore project"
-SPDX-License-Identifier = "Apache-2.0"
+SPDX-License-Identifier = "CC-BY-4.0"

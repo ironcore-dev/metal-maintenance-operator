@@ -13,7 +13,7 @@ objects, by creating and managing one child [`BMCSettings`](bmcsettings.md) per 
 - `status` aggregates rollout progress across all children: `fullyLabeledBMCs`, `availableBMCSettings`,
   `pendingBMCSettings`, `inProgressBMCSettings`, `completedBMCSettings`, and `failedBMCSettings`.
 - `spec.bmcSettingsTemplate.readinessGates`/`completionConditionType` (optional) are propagated as-is to every
-  child, so the whole fleet can participate in a manual [Readiness Gates](readiness-gates.md) chain; since each
+  child, so the whole fleet can participate in a manual [Readiness Gates](../readiness-gates.md) chain; since each
   child targets a distinct `BMC`, using the same `completionConditionType` across all children is safe (no
   collision, as each is patched onto that child's own servers).
 - `spec.bmcSettingsTemplate.variables` are copied to every child like the rest of the template. A `secretKeyRef` or

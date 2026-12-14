@@ -2,7 +2,7 @@
 
 `BMCVersion` upgrades the firmware of exactly one `BMC` object to a desired version, using an upgrade image served
 from an external location. Because a BMC upgrade can affect every `Server` it manages, the controller requests
-[`ServerMaintenance`](servermaintenance.md) for those servers before starting the upgrade.
+[`ServerMaintenance`](../maintenance/servermaintenance.md) for those servers before starting the upgrade.
 
 ## Key Points
 
@@ -18,12 +18,12 @@ from an external location. Because a BMC upgrade can affect every `Server` it ma
 - `status.state` reflects the overall lifecycle: `Pending`, `InProgress`, `Completed`, or `Failed`.
 - `spec.retryPolicy.maxAttempts` bounds automatic retries after a transient failure.
 - `spec.readinessGates`/`spec.completionConditionType` (optional) let this object participate in a manual
-  cross-resource sequencing chain — see [Readiness Gates](readiness-gates.md).
+  cross-resource sequencing chain — see [Readiness Gates](../readiness-gates.md).
 
 ## Workflow
 
 1. If `spec.readinessGates` is set, the controller waits until those conditions are satisfied on every `Server`
-   managed by the BMC before proceeding (see [Readiness Gates](readiness-gates.md)).
+   managed by the BMC before proceeding (see [Readiness Gates](../readiness-gates.md)).
 2. The controller requests `ServerMaintenance` for every server managed by the referenced BMC, per
    `spec.serverMaintenancePolicy`.
 3. Once all required servers are in maintenance, it issues the firmware upgrade to the BMC using `spec.image`.

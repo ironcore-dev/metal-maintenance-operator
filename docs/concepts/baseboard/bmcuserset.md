@@ -86,24 +86,38 @@ The `CredentialsBootstrapped` condition (`True`/`False`) on `BMCUser` indicates 
 - The user has a proven `EffectiveBMCSecretRef`, AND
 - For `OperatorAdmin` users: the factory account has been handled (or no factory handling is configured)
 
-Other mmo controllers (BMCSettings, BMCVersion, FirmwareUpdate) and metal-operator
-`ServerReadinessRule` objects can gate on this condition via label selectors or field selectors
-against the `BMCUser` resource, or by checking `BMCUserSet.Status.BootstrappedBMCs`.
+Other MMO controllers can inspect this condition on `BMCUser` objects or use
+`BMCUserSet.Status.BootstrappedBMCs` directly when deciding whether to proceed.
 
-Example `ServerReadinessRule` gate (pseudocode):
+Metal-operator `ServerReadinessRule` objects work differently: they select `Server` objects and read only
+conditions on those servers. They cannot select a `BMCUser`, inspect its fields, or gate directly on
+`BMCUserSet.Status.BootstrappedBMCs`.
+
+An integration that wants to enforce a claim taint based on credential bootstrap must first project that state
+onto the relevant `Server` as a condition. MMO does not currently project `CredentialsBootstrapped` from
+`BMCUser` objects onto servers automatically. Once a controller has published such a condition, a separate
+metal-operator rule can consume it:
+
 ```yaml
 apiVersion: metal.ironcore.dev/v1alpha1
 kind: ServerReadinessRule
+metadata:
+  name: credentials-bootstrapped
 spec:
-  requirements:
-    - resource: bmcusers.baseboard.metal.ironcore.dev
-      selector:
-        matchLabels:
-          baseboard.metal.ironcore.dev/bmcuserset-name: maintenance-operator-admin
-      conditions:
-        - type: CredentialsBootstrapped
-          status: "True"
+  serverSelector:
+    matchLabels:
+      metal.ironcore.dev/site: dc-1
+  conditions:
+    - type: CredentialsBootstrapped
+      requiredStatus: "True"
+  enforcementMode: BootstrapOnly
+  taint:
+    key: metal.ironcore.dev/CredentialsPending
+    effect: NoBind
 ```
+
+This is metal-operator configuration, not an MMO `BMCUser` or `BMCUserSet` spec. The condition producer and
+readiness rule are independent; claims with a matching toleration can still bind despite the taint.
 
 ## API reference summary
 
@@ -127,3 +141,26 @@ spec:
 - `deleteOrphanedBMCUsers` applies the same guard: a relabelled BMC does not cause the
   operator to delete the live admin account.
 - No password or credential data is ever written to logs, events, or status conditions.
+
+## Example
+
+```yaml
+apiVersion: baseboard.metal.ironcore.dev/v1alpha1
+kind: BMCUserSet
+metadata:
+  name: maintenance-operator-admin
+spec:
+  bmcSelector:
+    matchLabels:
+      metal.ironcore.dev/site: dc-1
+  rotationStrategy: DualAccount
+  factoryAccount:
+    action: Disable
+    retainCredential: true
+  template:
+    userName: maint-admin
+    roleID: Administrator
+    rotationPeriod: 720h0m0s
+    credentialSecretNameTemplate: "bmc-operator-cred-{{ .BMCName }}"
+    credentialSecretNamespace: metal-maintenance-system
+```

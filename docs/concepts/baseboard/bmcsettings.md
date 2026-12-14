@@ -2,7 +2,7 @@
 
 `BMCSettings` applies a desired set of BMC (baseboard management controller) manager settings to exactly one
 `BMC` object. Because a single BMC can manage multiple `Server` objects, the controller requests
-[`ServerMaintenance`](servermaintenance.md) for every server managed by the referenced BMC before making changes.
+[`ServerMaintenance`](../maintenance/servermaintenance.md) for every server managed by the referenced BMC before making changes.
 
 ## Key Points
 
@@ -22,7 +22,7 @@
 - `spec.retryPolicy.maxAttempts` bounds automatic retries after a transient failure; if unset, the
   operator-level default (`--default-failed-auto-retry-count`) is used.
 - `spec.readinessGates`/`spec.completionConditionType` (optional) let this object participate in a manual
-  cross-resource sequencing chain — see [Readiness Gates](readiness-gates.md).
+  cross-resource sequencing chain — see [Readiness Gates](../readiness-gates.md).
 - `spec.settingsFlow` (optional) applies settings in discrete, ordered priority groups instead of as one flat map —
   see [Settings Flow](#settings-flow) below.
 
@@ -30,7 +30,7 @@
 
 1. The controller resolves the referenced `BMC` and waits until its firmware version matches `spec.version`.
 2. If `spec.readinessGates` is set, it waits until those conditions are satisfied on every `Server` managed by the
-   BMC before proceeding (see [Readiness Gates](readiness-gates.md)).
+   BMC before proceeding (see [Readiness Gates](../readiness-gates.md)).
 3. It fetches every `Server` managed by the BMC and requests `ServerMaintenance` for each one that is not already
    in maintenance, according to `spec.serverMaintenancePolicy`.
 4. Once all required servers are in maintenance, the controller resolves `spec.variables` and diffs the desired

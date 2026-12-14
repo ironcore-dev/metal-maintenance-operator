@@ -1,6 +1,7 @@
 # Image URL to use all building/pushing image targets
 IMG ?= controller:latest
 METALPROBE_IMG ?= metalprobe:latest
+DOCS_IMAGE ?= ironcore-dev/metal-maintenance-operator-docs
 # YEAR defines the year value used for substituting the YEAR placeholder in the boilerplate header.
 YEAR ?= $(shell date +%Y)
 
@@ -102,6 +103,15 @@ test-e2e: setup-test-e2e manifests generate fmt vet ## Run the e2e tests. Expect
 .PHONY: cleanup-test-e2e
 cleanup-test-e2e: ## Tear down the Kind cluster used for e2e tests
 	@$(KIND) delete cluster --name $(KIND_CLUSTER)
+
+.PHONY: startdocs
+startdocs: ## Start the local VitePress development environment.
+	$(CONTAINER_TOOL) build --load -t $(DOCS_IMAGE) -f docs/Dockerfile .
+	$(CONTAINER_TOOL) run --rm -it -p 5173:5173 -v "$(CURDIR):/app" $(DOCS_IMAGE)
+
+.PHONY: cleandocs
+cleandocs: ## Remove the local VitePress Docker image.
+	$(CONTAINER_TOOL) image rm -f $(DOCS_IMAGE)
 
 .PHONY: lint
 lint: golangci-lint ## Run golangci-lint linter
@@ -254,7 +264,7 @@ GOLANGCI_LINT_VERSION ?= v2.13.1
 KUBEBUILDER_VERSION ?= v4.16.0
 GOIMPORTS_VERSION ?= v0.45.0
 ADDLICENSE_VERSION ?= v1.1.1
-CRD_REF_DOCS_VERSION ?= v0.2.0
+CRD_REF_DOCS_VERSION ?= v0.3.0
 PERSES_VERSION ?= v0.55.0-beta.1
 
 .PHONY: kustomize
