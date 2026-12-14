@@ -285,7 +285,25 @@ func (r *BMCUserRotationReconciler) rotateWithClient(ctx context.Context, rotati
 		}
 	}
 
-	if err := bmcClient.CreateOrUpdateAccount(ctx, targetUserName, user.Spec.RoleID, newPassword, true); err != nil {
+	// For FactoryBootstrap rotations only the password should change. Read the account's
+	// existing role and enabled state from the BMC so they are preserved in the PATCH.
+	// For operator rotations use user.Spec.RoleID as before.
+	roleID := user.Spec.RoleID
+	enabled := true
+	if rotation.Spec.FactoryUserName != "" {
+		accounts, err := bmcClient.GetAccounts()
+		if err != nil {
+			return ctrl.Result{}, fmt.Errorf("failed to list BMC accounts to preserve factory account state: %w", err)
+		}
+		for _, a := range accounts {
+			if a.UserName == targetUserName {
+				roleID = a.RoleID
+				enabled = a.Enabled
+				break
+			}
+		}
+	}
+	if err := bmcClient.CreateOrUpdateAccount(ctx, targetUserName, roleID, newPassword, enabled); err != nil {
 		return ctrl.Result{}, fmt.Errorf("failed to update BMC account password: %w", err)
 	}
 
@@ -388,16 +406,13 @@ func (r *BMCUserRotationReconciler) findPeerWithSecret(ctx context.Context, user
 		return nil, nil, false, fmt.Errorf("failed to list BMCUserRotations: %w", err)
 	}
 	// Build a set of BMCUser names that have an active (non-terminal) rotation.
-	// FactoryBootstrap rotations are excluded, consistent with hasPeerRotationInFlight.
-	// The factoryRotationLabel check closes the race window between Create and the
-	// TriggerReason status patch, where the rotation would otherwise be treated as
-	// an operator rotation and incorrectly block the peer admin.
+	// Factory rotations are excluded via isFactoryRotation, consistent with hasPeerRotationInFlight.
 	activePeers := make(map[string]bool)
-	for _, rot := range rotationList.Items {
+	for i := range rotationList.Items {
+		rot := &rotationList.Items[i]
 		if rot.Status.Phase != baseboardv1alpha1.BMCUserRotationPhaseSucceeded &&
 			rot.Status.Phase != baseboardv1alpha1.BMCUserRotationPhaseFailed &&
-			rot.Status.TriggerReason != baseboardv1alpha1.BMCUserRotationTriggerFactoryBootstrap &&
-			rot.Labels[factoryRotationLabel] != "true" {
+			!isFactoryRotation(rot) {
 			activePeers[rot.Spec.BMCUserRef.Name] = true
 		}
 	}

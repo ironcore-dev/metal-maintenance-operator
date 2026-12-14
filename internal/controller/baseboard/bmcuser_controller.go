@@ -427,8 +427,7 @@ func (r *BMCUserReconciler) ensureBMCUserRotation(ctx context.Context, user *bas
 		if rot.Spec.BMCUserRef.Name == user.Name &&
 			rot.Status.Phase != baseboardv1alpha1.BMCUserRotationPhaseSucceeded &&
 			rot.Status.Phase != baseboardv1alpha1.BMCUserRotationPhaseFailed &&
-			rot.Status.TriggerReason != baseboardv1alpha1.BMCUserRotationTriggerFactoryBootstrap &&
-			rot.Labels[factoryRotationLabel] != "true" {
+			!isFactoryRotation(&rot) {
 			log.V(1).Info("Rotation already in flight, skipping", "BMCUserRotation", rot.Name)
 			return ctrl.Result{}, nil
 		}
@@ -520,17 +519,25 @@ func (r *BMCUserReconciler) checkRotationFailureBackoff(ctx context.Context, use
 	return ctrl.Result{}, false
 }
 
+// isFactoryRotation returns true for a BMCUserRotation that belongs to a factory-account
+// rotation cycle. The label is set at object creation time (before the TriggerReason status
+// patch) so this check is race-free.
+func isFactoryRotation(rot *baseboardv1alpha1.BMCUserRotation) bool {
+	return rot.Labels[factoryRotationLabel] == "true" ||
+		rot.Status.TriggerReason == baseboardv1alpha1.BMCUserRotationTriggerFactoryBootstrap
+}
+
 // hasPeerRotationInFlight returns true when another OperatorAdmin BMCUser on
 // the same BMC already has a non-terminal rotation, meaning this user should
 // defer creating its own rotation to avoid the mutual-wait deadlock where both
 // peers block on each other inside findPeerWithSecret.
 func (r *BMCUserReconciler) hasPeerRotationInFlight(ctx context.Context, user *baseboardv1alpha1.BMCUser, rotations []baseboardv1alpha1.BMCUserRotation) (bool, error) {
 	inFlight := make(map[string]bool, len(rotations))
-	for _, rot := range rotations {
+	for i := range rotations {
+		rot := &rotations[i]
 		if rot.Status.Phase != baseboardv1alpha1.BMCUserRotationPhaseSucceeded &&
 			rot.Status.Phase != baseboardv1alpha1.BMCUserRotationPhaseFailed &&
-			rot.Status.TriggerReason != baseboardv1alpha1.BMCUserRotationTriggerFactoryBootstrap &&
-			rot.Labels[factoryRotationLabel] != "true" {
+			!isFactoryRotation(rot) {
 			inFlight[rot.Spec.BMCUserRef.Name] = true
 		}
 	}
@@ -1093,6 +1100,12 @@ func (r *BMCUserReconciler) pruneRotationHistory(ctx context.Context, user *base
 		}
 		if rot.Status.Phase == baseboardv1alpha1.BMCUserRotationPhaseSucceeded ||
 			rot.Status.Phase == baseboardv1alpha1.BMCUserRotationPhaseFailed {
+			// Exclude factory rotations that have not yet been finalized by the BMCUserSet
+			// controller. Pruning them early would cause the set controller to re-create a
+			// factory rotation for the same username and rotate the account a second time.
+			if isFactoryRotation(&rot) && rot.Annotations[factoryRotationFinalizedAnnotation] != "true" {
+				continue
+			}
 			completed = append(completed, rot)
 		}
 	}

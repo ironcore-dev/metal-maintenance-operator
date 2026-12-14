@@ -138,9 +138,18 @@ docs: crd-ref-docs ## Run go generate to generate API reference documentation.
 		if [ -f "$$GOWORK_SRC" ] && [ "$$(realpath .)" != "$$(dirname $$GOWORK_SRC)" ]; then \
 			TMPFILE=$$(mktemp /tmp/go.work.XXXXXX); \
 			REPODIR=$$(realpath "$$(dirname $$GOWORK_SRC)"); \
-			printf 'go 1.27.0\n\nuse (\n' > $$TMPFILE; \
-			printf '\t%s\n' "$$(realpath .)" >> $$TMPFILE; \
-			awk '/^\s*use\s*\(/{f=1;next} f && /^\s*\)\s*$$/{f=0;next} f && /^\s*\.\.\//{ sub(/^\s*\.\.\//, "\t'"$$REPODIR"'/../"); print }' $$GOWORK_SRC >> $$TMPFILE; \
+			GOVERS=$$(awk '/^go /{print $$2; exit}' "$$GOWORK_SRC"); \
+			GOVERS=$${GOVERS:-1.24.0}; \
+			WORKTREE_REAL=$$(realpath .); \
+			printf 'go %s\n\nuse (\n' "$$GOVERS" > $$TMPFILE; \
+			printf '\t%s\n' "$$WORKTREE_REAL" >> $$TMPFILE; \
+			awk '/^\s*use\s*\(/{f=1;next} f && /^\s*\)\s*$$/{f=0;next} f && /^\s*\.\.\//{ sub(/^\s*\.\.\//, "\t'"$$REPODIR"'/../"); print }' $$GOWORK_SRC \
+				| while IFS= read -r line; do \
+					entry=$$(echo "$$line" | sed 's/^[[:space:]]*//'); \
+					resolved=$$(realpath "$$entry" 2>/dev/null) || continue; \
+					[ "$$resolved" = "$$WORKTREE_REAL" ] && continue; \
+					echo "$$line"; \
+				done | sort -u >> $$TMPFILE; \
 			printf ')\n' >> $$TMPFILE; \
 			echo $$TMPFILE; \
 		else echo off; fi))
