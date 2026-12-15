@@ -19,7 +19,7 @@ import (
 	"fmt"
 	"os"
 
-	metalbmc "github.com/ironcore-dev/metal-operator/bmc"
+	metalbmc "github.com/ironcore-dev/metal-maintenance-operator/bmc"
 	"github.com/stmcginnis/gofish"
 	"github.com/stmcginnis/gofish/schemas"
 )

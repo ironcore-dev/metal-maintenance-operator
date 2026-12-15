@@ -4,7 +4,7 @@
 package v1alpha1
 
 import (
-	"github.com/ironcore-dev/metal-operator/bmc"
+	"github.com/ironcore-dev/metal-maintenance-operator/bmc"
 	v1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"

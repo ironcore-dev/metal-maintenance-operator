@@ -7,7 +7,7 @@ import (
 	"fmt"
 	"net/netip"
 
-	bmcutils "github.com/ironcore-dev/metal-operator/pkg/bmcutils"
+	bmcutils "github.com/ironcore-dev/metal-maintenance-operator/pkg/bmcutils"
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"

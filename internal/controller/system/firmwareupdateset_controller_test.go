@@ -11,10 +11,10 @@ import (
 	"github.com/ironcore-dev/metal-maintenance-operator/api"
 	maintenancev1alpha1 "github.com/ironcore-dev/metal-maintenance-operator/api/maintenance/v1alpha1"
 	systemv1alpha1 "github.com/ironcore-dev/metal-maintenance-operator/api/system/v1alpha1"
+	mockserver "github.com/ironcore-dev/metal-maintenance-operator/bmc/mock/server"
 	"github.com/ironcore-dev/metal-maintenance-operator/internal/constants"
 	testutils "github.com/ironcore-dev/metal-maintenance-operator/internal/testutil"
 	metalv1alpha1 "github.com/ironcore-dev/metal-operator/api/v1alpha1"
-	mockserver "github.com/ironcore-dev/metal-operator/bmc/mock/server"
 	"k8s.io/utils/ptr"
 
 	. "sigs.k8s.io/controller-runtime/pkg/envtest/komega"

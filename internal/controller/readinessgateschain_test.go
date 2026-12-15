@@ -10,10 +10,10 @@ import (
 	baseboardv1alpha1 "github.com/ironcore-dev/metal-maintenance-operator/api/baseboard/v1alpha1"
 	maintenancev1alpha1 "github.com/ironcore-dev/metal-maintenance-operator/api/maintenance/v1alpha1"
 	systemv1alpha1 "github.com/ironcore-dev/metal-maintenance-operator/api/system/v1alpha1"
+	mockserver "github.com/ironcore-dev/metal-maintenance-operator/bmc/mock/server"
 	testutils "github.com/ironcore-dev/metal-maintenance-operator/internal/testutil"
+	bmcutils "github.com/ironcore-dev/metal-maintenance-operator/pkg/bmcutils"
 	metalv1alpha1 "github.com/ironcore-dev/metal-operator/api/v1alpha1"
-	mockserver "github.com/ironcore-dev/metal-operator/bmc/mock/server"
-	bmcutils "github.com/ironcore-dev/metal-operator/pkg/bmcutils"
 
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"

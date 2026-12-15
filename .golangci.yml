@@ -59,6 +59,14 @@ linters:
           - lll
           - goconst
         path: bmc/*
+      # The legacy Endpoint resource is still resolved by the copied BMC helpers
+      # for existing BMC objects until the field is fully removed.
+      - linters:
+          - staticcheck
+        text: "SA1019.*v1alpha1\\.Endpoint"
+      - linters:
+          - staticcheck
+        text: "SA1019.*\\.EndpointRef is deprecated"
       # Server.spec.power is deprecated (see ironcore-dev/metal-operator). The field
       # is an internal actuator variable that controllers still write while traversing
       # the state machine and as surrogate input from ServerMaintenance. Legacy access

@@ -6,7 +6,7 @@ package utils
 import (
 	"testing"
 
-	"github.com/ironcore-dev/metal-operator/bmc"
+	"github.com/ironcore-dev/metal-maintenance-operator/bmc"
 )
 
 func TestEscapedLen(t *testing.T) {
