@@ -16,7 +16,7 @@ vendor-specific BMC workflow (e.g. Dell's repository-based install) under a requ
   - Any other/undiscovered manufacturer fails with an `UnsupportedVendor` condition (or requeues if
     the manufacturer hasn't been discovered yet).
 - `spec.serverMaintenancePolicy` controls how maintenance is requested (`Enforced` or
-  `OwnerApproval`), same semantics as [`ServerMaintenance`](servermaintenance.md).
+  `OwnerApproval`), same semantics as [`ServerMaintenance`](../maintenance/servermaintenance.md).
 - `status.state` reflects the overall lifecycle: `Pending`, `InProgress`, `Completed`, or `Failed`.
 - `status.serverMaintenanceRef` and `status.dellStatus` (vendor-specific job tracking: check/update/
   component jobs, pass count) are managed by the controller.

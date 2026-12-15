@@ -4,10 +4,11 @@
 [![GitHub License](https://img.shields.io/static/v1?label=License&message=Apache-2.0&color=blue)](LICENSE)
 [![PRs Welcome](https://img.shields.io/badge/PRs-welcome-brightgreen.svg)](https://makeapullrequest.com)
 
-// TODO(user): Add simple overview of use/purpose
+MMO extends metal-operator with declarative day-2 operations for bare-metal servers. Use it to manage configuration, firmware, credentials, maintenance, hardware discovery, sanitization, and vendor-console integrations through Kubernetes resources.
 
 ## Description
-// TODO(user): An in-depth paragraph about your project and overview of use
+
+Metal Maintenance Operator works alongside metal-operator rather than replacing it. Metal-operator owns server, BMC, claim, boot, and provisioning primitives; MMO uses those contracts to configure and update hardware, coordinate exclusive maintenance windows, validate network wiring, collect discovery inventory, and sanitize released servers. Each MMO resource follows the same Kubernetes reconciliation model, with status, conditions, and example manifests available in the [project documentation](docs/overview.md).
 
 ## Getting Started
 
@@ -80,7 +81,7 @@ of a `BMCSettingsSet`) is only resolved if the
 referenced `Secret` or `ConfigMap` carries the label `metal.ironcore.dev/bmcsettings-variable-source: "true"`. Label
 existing objects before upgrading, or the affected `BMCSettings` stop progressing. The optional
 `--secret-cache-namespaces` and `--configmap-cache-namespaces` flags additionally limit which namespaces the operator
-can read. See [Variable Sources](docs/concepts/bmcsettings.md#variable-sources).
+can read. See [Variable Sources](docs/concepts/baseboard/bmcsettings.md#variable-sources).
 
 ## Project Distribution
 
@@ -127,18 +128,14 @@ previously added to 'dist/chart/values.yaml' or 'dist/chart/manager/manager.yaml
 is manually re-applied afterwards.
 
 ## Contributing
-// TODO(user): Add detailed information on how you would like others to contribute to this project
+
+Contributions are welcome. Start with an issue or enhancement discussion before making large changes, and follow the [IronCore contributing guide](https://ironcore.dev/community/contributing.html). Keep changes focused, add tests for behavior changes, and update documentation and examples alongside API changes.
+
+Before submitting a PR, run `make lint-fix` and `make test` for code changes, `make check-gen` after API or generated-artifact changes, and `make startdocs` to preview documentation changes.
 
 **NOTE:** Run `make help` for more information on all potential `make` targets
 
 More information can be found via the [Kubebuilder Documentation](https://book.kubebuilder.io/introduction.html)
-
-## kube-state-metrics integration
-
-The kube-state-metrics CustomResourceState configuration for ironcore.dev CRDs has moved to
-`metal-telemetry-operator`. Enable it there via `kubeStateMetrics.enabled: true` or
-`kubeStateMetrics.sidecarDiscovery.enabled: true`. The dashboards in this operator require
-`kube_ironcore_info` metrics, which kube-state-metrics exposes when that configuration is active.
 
 ## Developing Dashboards
 
@@ -146,6 +143,8 @@ Dashboards are distributed alongside the operator as [Perses](https://perses.dev
 All dashboard source lives under [`dashboards/`](dashboards/) and the generated JSON is committed to [`dashboards/built/`](dashboards/built/) so that PR diffs show exactly what changes.
 
 ### Prerequisites
+
+The firmware dashboards use `kube_ironcore_info` for topology joins. Before developing or rendering those dashboards, enable this metric source through `metal-telemetry-operator` with `kubeStateMetrics.enabled: true` or `kubeStateMetrics.sidecarDiscovery.enabled: true`, and confirm that your Prometheus datasource scrapes it. Without the metric, topology panels and joins have no server metadata to display.
 
 Download the Perses CLI (`percli`) and server binary (requires `curl`):
 

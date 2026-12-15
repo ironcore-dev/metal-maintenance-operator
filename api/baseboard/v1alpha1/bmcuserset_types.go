@@ -101,7 +101,7 @@ type BMCUserTemplate struct {
 
 	// CredentialSecretNameTemplate is a Go template for the stable corev1.Secret
 	// name written for each BMC after the first successful credential promotion.
-	// Available variable: .BMCName. Example: "bmc-operator-cred-{{ .BMCName }}".
+	// Available variable: .BMCName. Example rendered value: "bmc-operator-cred-endpoint-1".
 	// If empty, no stable Secret is written.
 	// +optional
 	CredentialSecretNameTemplate string `json:"credentialSecretNameTemplate,omitempty"`

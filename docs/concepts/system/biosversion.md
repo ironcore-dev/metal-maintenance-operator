@@ -11,18 +11,18 @@ served from an external location.
 - `spec.updatePolicy: Force` instructs the server's upgrade service to bypass vendor update policies, when
   supported.
 - `spec.serverMaintenancePolicy` controls how maintenance is requested for the server (`Enforced` or
-  `OwnerApproval`), same semantics as [`ServerMaintenance`](servermaintenance.md).
+  `OwnerApproval`), same semantics as [`ServerMaintenance`](../maintenance/servermaintenance.md).
 - `spec.serverMaintenanceRef` and `status.upgradeTask` are managed by the controller; the latter tracks the
   BMC-reported upgrade task (state, status, percent complete).
 - `status.state` reflects the overall lifecycle: `Pending`, `InProgress`, `Completed`, or `Failed`.
 - `spec.retryPolicy.maxAttempts` bounds automatic retries after a transient failure.
 - `spec.readinessGates`/`spec.completionConditionType` (optional) let this object participate in a manual
-  cross-resource sequencing chain — see [Readiness Gates](readiness-gates.md).
+  cross-resource sequencing chain — see [Readiness Gates](../readiness-gates.md).
 
 ## Workflow
 
 1. If `spec.readinessGates` is set, the controller waits until those conditions are satisfied on the server before
-   proceeding (see [Readiness Gates](readiness-gates.md)).
+   proceeding (see [Readiness Gates](../readiness-gates.md)).
 2. The controller requests (or reuses) `ServerMaintenance` for the server per `spec.serverMaintenancePolicy`.
 3. Once the server is in maintenance, it issues the firmware upgrade using `spec.image`, then powers the server
    off/on as needed to complete the upgrade.

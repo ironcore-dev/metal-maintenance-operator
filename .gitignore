@@ -30,6 +30,11 @@ go.work
 # Helm chart dependencies
 dist/chart/charts/
 
+# VitePress dependencies and generated output
+node_modules/
+docs/.vitepress/cache/
+docs/.vitepress/dist/
+
 # Local telemetry collector binary for smoke tests; not part of the source tree.
 /telemetry-collector
 

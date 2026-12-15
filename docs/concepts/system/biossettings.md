@@ -12,20 +12,20 @@ checks, maintenance, and post-apply verification.
 - `spec.settingsFlow[]` is an ordered list of named settings batches (`name`, `priority`, `settings`), applied in
   ascending `priority` order. If empty, the object is immediately marked `Applied`.
 - `spec.serverMaintenancePolicy` controls how maintenance is requested for the server (`Enforced` or
-  `OwnerApproval`), same semantics as [`ServerMaintenance`](servermaintenance.md).
+  `OwnerApproval`), same semantics as [`ServerMaintenance`](../maintenance/servermaintenance.md).
 - `spec.serverMaintenanceRef` is managed by the controller (or may be pre-populated to reuse an existing
   `ServerMaintenance`).
 - `status.state` reflects the overall lifecycle: `Pending`, `InProgress`, `Applied`, or `Failed`. Each entry in
   `status.flowState[]` mirrors this per settings-flow step, so a stuck rollout can be pinpointed to the exact step.
 - `spec.retryPolicy.maxAttempts` bounds automatic retries after a transient failure.
 - `spec.readinessGates`/`spec.completionConditionType` (optional) let this object participate in a manual
-  cross-resource sequencing chain — see [Readiness Gates](readiness-gates.md).
+  cross-resource sequencing chain — see [Readiness Gates](../readiness-gates.md).
 
 ## Workflow
 
 1. The controller validates `spec.settingsFlow` for duplicate step names and duplicate setting keys across steps.
 2. It waits until the server's BIOS version matches `spec.version`, and until `spec.readinessGates` (if set) are
-   satisfied on the server (see [Readiness Gates](readiness-gates.md)), then requests (or reuses)
+   satisfied on the server (see [Readiness Gates](../readiness-gates.md)), then requests (or reuses)
    `ServerMaintenance` for the server per `spec.serverMaintenancePolicy`.
 3. Once the server is in maintenance, the controller applies each `settingsFlow` step in priority order, powering
    the server off/on when a reboot is required to make settings take effect.
