@@ -261,36 +261,53 @@ func (c *Client) CheckBMCAttributes(ctx context.Context, bmcUUID string, attrs s
 
 func (c *Client) apply(ctx context.Context, bmcUUID string, setting Setting) (bmc.ApplyResult, error) {
 	targetURI := setting.Verify.URI
+
+	// fetchETagAfterClassify fetches the ETag immediately after a classify call
+	// to ensure it corresponds to the same body that was just verified.
+	fetchETagAfterClassify := func() string {
+		etags, err := c.FetchETags(ctx, []string{targetURI})
+		if err != nil {
+			return ""
+		}
+		return etags[targetURI]
+	}
+
 	exists, matches, err := c.classify(ctx, bmcUUID, setting)
 	if err != nil {
 		return bmc.ApplyResult{}, fmt.Errorf("failed to read verify target: %w", err)
 	}
-	if !matches {
-		step := setting.step(WhenDifferent)
-		if !exists {
-			step = setting.step(WhenNotFound)
-		}
-		body, err := json.Marshal(step.Body)
-		if err != nil {
-			return bmc.ApplyResult{}, fmt.Errorf("failed to encode %s body: %w", step.Method, err)
-		}
-		writeKey := step.Method + " " + step.URI
-		if _, err := c.BMC.SetBMCAttributesImmediately(ctx, bmcUUID, schemas.SettingsAttributes{writeKey: string(body)}); err != nil {
-			return bmc.ApplyResult{}, fmt.Errorf("%s step failed: %w", step.When, err)
-		}
-		if _, matches, err = c.classify(ctx, bmcUUID, setting); err != nil {
-			return bmc.ApplyResult{}, fmt.Errorf("failed to verify target: %w", err)
-		}
-		if !matches {
-			return bmc.ApplyResult{}, fmt.Errorf("verify target does not match verify.expected after %s step", step.When)
-		}
+
+	if matches {
+		// Resource already matches - fetch ETag immediately after verification
+		etag := fetchETagAfterClassify()
+		return bmc.ApplyResult{URI: targetURI, ETag: etag}, nil
 	}
-	etags, err := c.FetchETags(ctx, []string{targetURI})
+
+	// Resource needs to be created or updated
+	step := setting.step(WhenDifferent)
+	if !exists {
+		step = setting.step(WhenNotFound)
+	}
+	body, err := json.Marshal(step.Body)
 	if err != nil {
-		// The ETag only optimizes drift detection; MULTISTEP keys are always read back.
-		return bmc.ApplyResult{URI: targetURI}, nil
+		return bmc.ApplyResult{}, fmt.Errorf("failed to encode %s body: %w", step.Method, err)
 	}
-	return bmc.ApplyResult{URI: targetURI, ETag: etags[targetURI]}, nil
+	writeKey := step.Method + " " + step.URI
+	if _, err := c.BMC.SetBMCAttributesImmediately(ctx, bmcUUID, schemas.SettingsAttributes{writeKey: string(body)}); err != nil {
+		return bmc.ApplyResult{}, fmt.Errorf("%s step failed: %w", step.When, err)
+	}
+
+	// Verify the write succeeded
+	if _, matches, err = c.classify(ctx, bmcUUID, setting); err != nil {
+		return bmc.ApplyResult{}, fmt.Errorf("failed to verify target: %w", err)
+	}
+	if !matches {
+		return bmc.ApplyResult{}, fmt.Errorf("verify target does not match verify.expected after %s step", step.When)
+	}
+
+	// Fetch ETag immediately after verification to ensure it corresponds to the verified body
+	etag := fetchETagAfterClassify()
+	return bmc.ApplyResult{URI: targetURI, ETag: etag}, nil
 }
 
 // classify reads verify.uri through the inner client's "PATCH <uri>" readback, which every
