@@ -184,3 +184,183 @@ spec:
         BootMode: "UEFI"
         HttpBootUri: "https://boot.example.com/ipxe.efi"
 ```
+
+## Creating or updating a resource with MULTISTEP
+
+On Redfish BMCs that support generic `POST <uri>` and `PATCH <uri>` settings (Lenovo, HPE, and Dell), a
+`MULTISTEP <name>` setting manages a readable resource that must be created with POST when it is missing and updated
+with PATCH when it differs (for example Lenovo XCC syslog recipients). The operator runs the workflow itself
+(GET → POST or PATCH → GET) on top of these generic operations, so the BMC library needs no MULTISTEP support. `<name>` is
+a unique label (letters, digits, `.`, `_`, `-`; at most 63 characters) that identifies the setting in `status`; it is
+not a URL. The value is a JSON definition of the workflow, not a request body:
+
+| Field | Description |
+|---|---|
+| `verify.method` | Must be `GET`. |
+| `verify.uri` | Resource that is read, compared, and PATCHed. |
+| `verify.expected` | Non-empty JSON object; the resource matches when it contains these fields and values. |
+| `errorDetection` | Optional. Configures how the controller identifies a "not found" condition. When omitted, only HTTP 404 is treated as "not found". |
+| `errorDetection.httpStatusCodes` | List of HTTP status codes (4xx/5xx) that indicate the resource does not exist. Default: `[404]`. |
+| `errorDetection.bodyContains` | List of substrings; if the error message contains any of them (case-insensitive), the error is treated as "not found". |
+| `steps[]` | Exactly two steps: `when: NotFound` with `method: POST`, and `when: Different` with `method: PATCH`. |
+| `steps[].uri` | POST: collection URI that creates the resource. PATCH: must equal `verify.uri`. |
+| `steps[].body` | Non-empty JSON object sent with the request. |
+
+All URIs must be absolute paths on the BMC (no host, query, or fragment). Unknown fields are rejected.
+
+```yaml
+settingsFlow:
+  - name: syslog-recipient
+    priority: 1
+    settings:
+      "MULTISTEP syslog-recipient-1": |
+        {
+          "verify": {
+            "method": "GET",
+            "uri": "/redfish/v1/Managers/1/Oem/Lenovo/Recipients/1",
+            "expected": {
+              "RecipientSettings": {
+                "Address": "syslog.example.com:514",
+                "RecipientName": "managed-syslog",
+                "Enabledstate": true,
+                "AlertType": "Syslog"
+              }
+            }
+          },
+          "steps": [
+            {
+              "when": "NotFound",
+              "method": "POST",
+              "uri": "/redfish/v1/Managers/1/Oem/Lenovo/Recipients/",
+              "body": {
+                "Id": "1",
+                "RecipientSettings": {
+                  "Address": "syslog.example.com:514",
+                  "RecipientName": "managed-syslog",
+                  "Enabledstate": true,
+                  "AlertType": "Syslog"
+                }
+              }
+            },
+            {
+              "when": "Different",
+              "method": "PATCH",
+              "uri": "/redfish/v1/Managers/1/Oem/Lenovo/Recipients/1",
+              "body": {
+                "RecipientSettings": {
+                  "Address": "syslog.example.com:514",
+                  "RecipientName": "managed-syslog",
+                  "Enabledstate": true,
+                  "AlertType": "Syslog"
+                }
+              }
+            }
+          ]
+        }
+```
+
+The controller runs the workflow as follows:
+
+- It GETs `verify.uri`. If the resource contains `verify.expected`, it does nothing.
+- If GET returns an error matching `errorDetection` (HTTP 404 by default, or any configured status code or body pattern), it runs the `NotFound` step (POST).
+- If the resource exists but differs, it runs the `Different` step (PATCH), with `If-Match` when an ETag is available.
+- Authentication, connectivity, or other GET errors that do not match `errorDetection` fail the operation; they do not trigger creation.
+- After writing, it GETs `verify.uri` again and requires `verify.expected` to match before reporting success.
+
+POST and PATCH bodies are configured separately because create-only fields such as Lenovo's `Id` must not be sent in a
+PATCH request. The operator does not infer which fields are writable or transform vendor payloads.
+
+The definition can be kept in a labelled `ConfigMap` and referenced through a [variable](#variable-sources). Variables
+are resolved as text before the definition is parsed, so the admission webhook skips validation of values containing
+`$(...)`; the controller validates the resolved definition before contacting the BMC and fails reconciliation if it
+is invalid.
+
+```yaml
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: bmc-syslog-workflows
+  namespace: kube-system
+  labels:
+    metal.ironcore.dev/bmcsettings-variable-source: "true"
+data:
+  syslogRecipient1: |
+    {"verify": {...}, "steps": [...]}
+---
+apiVersion: baseboard.metal.ironcore.dev/v1alpha1
+kind: BMCSettings
+metadata:
+  name: bmc-settings-syslog-recipient
+spec:
+  bmcRef:
+    name: endpoint-sample
+  version: 1.45.455b66-rev4
+  serverMaintenancePolicy: Enforced
+  variables:
+    - key: SyslogRecipient1
+      valueFrom:
+        configMapKeyRef:
+          name: bmc-syslog-workflows
+          namespace: kube-system
+          key: syslogRecipient1
+  settingsFlow:
+    - name: syslog-recipient
+      priority: 1
+      settings:
+        "MULTISTEP syslog-recipient-1": "$(SyslogRecipient1)"
+```
+
+MULTISTEP never DELETEs a resource and never falls back from a failed PATCH to POST. A write only counts as successful
+when the following GET shows that the resource matches `verify.expected`; otherwise it is reported as an error and
+retried in the next reconciliation. The readable comparison and periodic drift checks apply to MULTISTEP. It requires
+readable expected fields and a known `verify.uri` that remains valid after creation. Dynamically assigned resource
+URIs, other step conditions or methods, and write-only values are not supported. A POST `Location` header does not
+override `verify.uri`.
+
+### Custom Error Detection
+
+By default, only HTTP 404 triggers the `NotFound` step. Some BMC firmware returns different status codes or error
+messages for missing resources. Use `errorDetection` to handle these cases:
+
+```yaml
+settingsFlow:
+  - name: syslog-recipient
+    priority: 1
+    settings:
+      "MULTISTEP syslog-recipient-1": |
+        {
+          "verify": {
+            "method": "GET",
+            "uri": "/redfish/v1/Managers/1/Oem/Lenovo/Recipients/1",
+            "expected": {
+              "RecipientSettings": { "Address": "syslog.example.com:514" }
+            }
+          },
+          "errorDetection": {
+            "httpStatusCodes": [404, 410],
+            "bodyContains": ["ResourceNotFound", "does not exist"]
+          },
+          "steps": [
+            {
+              "when": "NotFound",
+              "method": "POST",
+              "uri": "/redfish/v1/Managers/1/Oem/Lenovo/Recipients/",
+              "body": { "Id": "1", "RecipientSettings": { "Address": "syslog.example.com:514" } }
+            },
+            {
+              "when": "Different",
+              "method": "PATCH",
+              "uri": "/redfish/v1/Managers/1/Oem/Lenovo/Recipients/1",
+              "body": { "RecipientSettings": { "Address": "syslog.example.com:514" } }
+            }
+          ]
+        }
+```
+
+In this example:
+- HTTP 404 (Not Found) or 410 (Gone) triggers the POST step.
+- An error message containing "ResourceNotFound" or "does not exist" (case-insensitive) also triggers POST.
+- Other errors (401, 500, timeouts) fail the operation without attempting creation.
+
+When `errorDetection` is omitted, the controller uses the default behavior (HTTP 404 only), ensuring backward
+compatibility with existing MULTISTEP definitions.
