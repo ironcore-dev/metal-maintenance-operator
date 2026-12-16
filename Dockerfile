@@ -14,7 +14,9 @@ RUN go mod download
 # Copy the go source
 COPY cmd/ cmd/
 COPY api/ api/
+COPY bmc/ bmc/
 COPY internal/ internal/
+COPY pkg/ pkg/
 COPY third_party/ third_party/
 
 # Build

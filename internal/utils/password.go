@@ -10,7 +10,7 @@ import (
 	"math/big"
 	"strings"
 
-	"github.com/ironcore-dev/metal-operator/bmc"
+	"github.com/ironcore-dev/metal-maintenance-operator/bmc"
 )
 
 const (

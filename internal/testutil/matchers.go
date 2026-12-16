@@ -7,10 +7,10 @@ import (
 	"context"
 
 	maintenancev1alpha1 "github.com/ironcore-dev/metal-maintenance-operator/api/maintenance/v1alpha1"
+	"github.com/ironcore-dev/metal-maintenance-operator/bmc"
 	controllerutils "github.com/ironcore-dev/metal-maintenance-operator/internal/utils"
+	bmcutils "github.com/ironcore-dev/metal-maintenance-operator/pkg/bmcutils"
 	metalv1alpha1 "github.com/ironcore-dev/metal-operator/api/v1alpha1"
-	"github.com/ironcore-dev/metal-operator/bmc"
-	bmcutils "github.com/ironcore-dev/metal-operator/pkg/bmcutils"
 	"github.com/onsi/gomega"
 	"github.com/onsi/gomega/types"
 	"sigs.k8s.io/controller-runtime/pkg/client"

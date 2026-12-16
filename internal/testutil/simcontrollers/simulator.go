@@ -31,9 +31,9 @@ import (
 	"strings"
 	"time"
 
+	"github.com/ironcore-dev/metal-maintenance-operator/bmc"
+	"github.com/ironcore-dev/metal-maintenance-operator/pkg/bmcutils"
 	metalv1alpha1 "github.com/ironcore-dev/metal-operator/api/v1alpha1"
-	"github.com/ironcore-dev/metal-operator/bmc"
-	"github.com/ironcore-dev/metal-operator/pkg/bmcutils"
 	"github.com/stmcginnis/gofish/schemas"
 	corev1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"

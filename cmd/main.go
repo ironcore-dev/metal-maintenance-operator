@@ -15,13 +15,13 @@ import (
 	"strings"
 	"time"
 
+	metalv1alpha1bmc "github.com/ironcore-dev/metal-maintenance-operator/bmc"
 	"github.com/ironcore-dev/metal-maintenance-operator/internal/cli"
 	"github.com/ironcore-dev/metal-maintenance-operator/internal/configloader"
 	"github.com/ironcore-dev/metal-maintenance-operator/internal/controller/config"
 	"github.com/ironcore-dev/metal-maintenance-operator/internal/ignition"
 	"github.com/ironcore-dev/metal-maintenance-operator/internal/registry"
 	"github.com/ironcore-dev/metal-maintenance-operator/internal/server"
-	metalv1alpha1bmc "github.com/ironcore-dev/metal-operator/bmc"
 
 	// Import all Kubernetes client auth plugins (e.g. Azure, GCP, OIDC, etc.)
 	// to ensure that exec-entrypoint and run can make use of them.
