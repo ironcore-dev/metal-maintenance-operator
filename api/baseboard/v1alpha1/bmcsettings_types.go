@@ -125,14 +125,18 @@ const (
 	ApplyMethodPost = "POST"
 	// ApplyMethodPatch is set when the value was applied via HTTP PATCH (modifies an existing resource).
 	ApplyMethodPatch = "PATCH"
+	// ApplyMethodMultiStep is set when a resource is managed via a MULTISTEP definition
+	// (GET, then conditional POST or PATCH, then verifying GET).
+	ApplyMethodMultiStep = "MULTISTEP"
 )
 
 // BMCSettingsApplyResultEntry holds the URI, ETag, and value hash from the last
 // successful apply of a single settings key. Used for ETag-based drift detection.
 type BMCSettingsApplyResultEntry struct {
 	// URI is the Redfish resource URI from the apply response.
-	// For PATCH operations this is the request URI; for POST operations this is
+	// for PATCH operations this is the request URI; for POST operations this is
 	// the Location header value pointing to the created resource.
+	// For MULTISTEP operations this is the verify URI.
 	// +optional
 	URI string `json:"uri,omitempty"`
 
@@ -149,10 +153,9 @@ type BMCSettingsApplyResultEntry struct {
 	// +optional
 	ValueHash string `json:"valueHash,omitempty"`
 
-	// ApplyMethod is the HTTP method used to apply the value (e.g. "POST" or "PATCH").
-	// Values applied via POST create a (possibly ephemeral) resource whose URI cannot be
-	// used for ETag-based drift detection. These keys are not read back from the BMC;
-	// they are re-applied only when the desired value fingerprint (ValueHash) changes.
+	// ApplyMethod is the method used to apply the value (e.g. "POST", "PATCH", or "MULTISTEP").
+	// POST keys are re-applied only when their desired value fingerprint changes. MULTISTEP
+	// keys are read back from the BMC and reconciled against their target resource.
 	// +optional
 	ApplyMethod string `json:"applyMethod,omitempty"`
 }
@@ -174,8 +177,7 @@ type BMCSettingsStatus struct {
 	// AppliedETags stores the URI, ETag, and value hash from the last successful
 	// apply for each settings key. Used for ETag-based drift detection during
 	// verification to avoid unnecessary re-applies and to reliably detect
-	// write-only field drift (e.g. passwords) and POST-created resource drift
-	// (e.g. certificates).
+	// write-only field drift (e.g. passwords) and MULTISTEP-managed resource drift.
 	// +optional
 	AppliedETags map[string]BMCSettingsApplyResultEntry `json:"appliedETags,omitempty"`
 

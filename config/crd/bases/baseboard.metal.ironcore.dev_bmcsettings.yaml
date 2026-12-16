@@ -357,10 +357,9 @@ spec:
                   properties:
                     applyMethod:
                       description: |-
-                        ApplyMethod is the HTTP method used to apply the value (e.g. "POST" or "PATCH").
-                        Values applied via POST create a (possibly ephemeral) resource whose URI cannot be
-                        used for ETag-based drift detection. These keys are not read back from the BMC;
-                        they are re-applied only when the desired value fingerprint (ValueHash) changes.
+                        ApplyMethod is the method used to apply the value (e.g. "POST", "PATCH", or "MULTISTEP").
+                        POST keys are re-applied only when their desired value fingerprint changes. MULTISTEP
+                        keys are read back from the BMC and reconciled against their target resource.
                       type: string
                     etag:
                       description: |-
@@ -372,8 +371,9 @@ spec:
                     uri:
                       description: |-
                         URI is the Redfish resource URI from the apply response.
-                        For PATCH operations this is the request URI; for POST operations this is
+                        for PATCH operations this is the request URI; for POST operations this is
                         the Location header value pointing to the created resource.
+                        For MULTISTEP operations this is the verify URI.
                       type: string
                     valueHash:
                       description: |-
@@ -386,8 +386,7 @@ spec:
                   AppliedETags stores the URI, ETag, and value hash from the last successful
                   apply for each settings key. Used for ETag-based drift detection during
                   verification to avoid unnecessary re-applies and to reliably detect
-                  write-only field drift (e.g. passwords) and POST-created resource drift
-                  (e.g. certificates).
+                  write-only field drift (e.g. passwords) and MULTISTEP-managed resource drift.
                 type: object
               conditions:
                 description: Conditions represents the latest available observations

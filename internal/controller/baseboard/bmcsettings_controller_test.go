@@ -1029,6 +1029,42 @@ var _ = Describe("BMCSettings Controller", func() {
 		Eventually(Object(server)).Should(testutils.ServerNotParked)
 	})
 
+	It("should periodically repair external drift after initially matching settings reach Applied", func(ctx SpecContext) {
+		const desiredValue = "periodic-drift-test"
+		mockServers[0].SetBMCSettingAttr("BMC", "abc", desiredValue)
+		settings := &baseboardv1alpha1.BMCSettings{
+			ObjectMeta: metav1.ObjectMeta{GenerateName: "test-bmc-periodic-drift-"},
+			Spec: baseboardv1alpha1.BMCSettingsSpec{
+				BMCRef: &v1.LocalObjectReference{Name: bmc.Name},
+				BMCSettingsTemplate: baseboardv1alpha1.BMCSettingsTemplate{
+					SettingsTemplate: api.SettingsTemplate{
+						SettingsFlow: []api.SettingsFlowItem{{
+							Name: "settings", Priority: 1,
+							Settings: map[string]string{"abc": desiredValue},
+						}},
+						ServerMaintenancePolicy: maintenancev1alpha1.ServerMaintenancePolicyEnforced,
+					},
+				},
+			},
+		}
+		Expect(k8sClient.Create(ctx, settings)).To(Succeed())
+		Eventually(Object(settings)).Should(HaveField("Status.State", baseboardv1alpha1.BMCSettingsStateApplied))
+		Consistently(Object(settings), 500*time.Millisecond).Should(SatisfyAll(
+			HaveField("Status.State", baseboardv1alpha1.BMCSettingsStateApplied),
+			HaveField("Status.AppliedETags", BeEmpty()),
+		))
+
+		By("Changing only the BMC without updating any Kubernetes resource")
+		mockServers[0].SetBMCSettingAttr("BMC", "abc", "externally-changed")
+		Eventually(func() map[string]any {
+			return mockServers[0].GetBMCSettingAttr("BMC")
+		}).Should(HaveKeyWithValue("abc", desiredValue))
+		Eventually(Object(settings)).Should(HaveField("Status.State", baseboardv1alpha1.BMCSettingsStateApplied))
+
+		Expect(k8sClient.Delete(ctx, settings)).To(Succeed())
+		Eventually(Object(server)).Should(testutils.ServerNotParked)
+	})
+
 	It("should apply settings without waiting on a BMC version when Spec.Version is not set", func(ctx SpecContext) {
 		bmcSetting := map[string]string{"abc": "no-version-value"}
 
@@ -1916,6 +1952,117 @@ var _ = Describe("etagAwareDiff", func() {
 
 			Expect(err).NotTo(HaveOccurred())
 			Expect(diff).To(HaveKeyWithValue(postKey, payload), "POST key must be re-applied when ValueHash is absent")
+		})
+	})
+
+	readbackResourceKeySpecs := func(method, desiredBody string) {
+		const (
+			resourceURI = "/redfish/v1/Managers/1/Oem/Lenovo/Recipients/1"
+		)
+		resourceKey := method + " syslog-recipient-1"
+
+		It("skips a previously applied resource when its ETag and desired hash are unchanged", func(ctx SpecContext) {
+			client := &fakeEtagDriftClient{
+				etags: map[string]string{resourceURI: storedETag},
+			}
+			stored := map[string]baseboardv1alpha1.BMCSettingsApplyResultEntry{
+				resourceKey: {
+					URI: resourceURI, ETag: storedETag,
+					ValueHash:   hmacValueHash(testHMACKey, desiredBody),
+					ApplyMethod: method,
+				},
+			}
+
+			diff, _, _, err := r.etagAwareDiff(ctx, client, "uuid", map[string]string{resourceKey: desiredBody},
+				stored, baseboardv1alpha1.WriteOnlyDriftPolicyConservative, false)
+
+			Expect(err).NotTo(HaveOccurred())
+			Expect(diff).To(BeEmpty())
+			Expect(client.getValuesCalls).To(Equal(0))
+		})
+
+		It("reads and repairs a resource after its ETag changes and its managed fields drift", func(ctx SpecContext) {
+			client := &fakeEtagDriftClient{
+				etags:  map[string]string{resourceURI: changedETag},
+				values: map[string]any{resourceKey: `{"Id":"1","RecipientSettings":{"RecipientName":"someone-else"}}`},
+			}
+			stored := map[string]baseboardv1alpha1.BMCSettingsApplyResultEntry{
+				resourceKey: {
+					URI: resourceURI, ETag: storedETag,
+					ValueHash:   hmacValueHash(testHMACKey, desiredBody),
+					ApplyMethod: method,
+				},
+			}
+
+			diff, _, _, err := r.etagAwareDiff(ctx, client, "uuid", map[string]string{resourceKey: desiredBody},
+				stored, baseboardv1alpha1.WriteOnlyDriftPolicyConservative, false)
+
+			Expect(err).NotTo(HaveOccurred())
+			Expect(diff).To(HaveKeyWithValue(resourceKey, desiredBody))
+			Expect(client.getValuesCalls).To(Equal(1))
+		})
+
+		It("recreates a resource that is missing even when the desired hash is unchanged", func(ctx SpecContext) {
+			client := &fakeEtagDriftClient{
+				etags:  map[string]string{resourceURI: ""},
+				values: map[string]any{resourceKey: ""},
+			}
+			stored := map[string]baseboardv1alpha1.BMCSettingsApplyResultEntry{
+				resourceKey: {
+					URI: resourceURI, ETag: storedETag,
+					ValueHash:   hmacValueHash(testHMACKey, desiredBody),
+					ApplyMethod: method,
+				},
+			}
+
+			diff, _, _, err := r.etagAwareDiff(ctx, client, "uuid", map[string]string{resourceKey: desiredBody},
+				stored, baseboardv1alpha1.WriteOnlyDriftPolicyConservative, false)
+
+			Expect(err).NotTo(HaveOccurred())
+			Expect(diff).To(HaveKeyWithValue(resourceKey, desiredBody))
+			Expect(client.getValuesCalls).To(Equal(1))
+		})
+
+		It("refreshes the desired fingerprint when a changed payload already matches the BMC", func(ctx SpecContext) {
+			updatedBody := `{"verify":{"method":"GET","uri":"/redfish/v1/Managers/1/Oem/Lenovo/Recipients/1","expected":{"RecipientSettings":{"RecipientName":"updated-syslog"}}},"steps":[{"when":"NotFound","method":"POST","uri":"/redfish/v1/Managers/1/Oem/Lenovo/Recipients/","body":{"Id":"1","RecipientSettings":{"RecipientName":"updated-syslog"}}},{"when":"Different","method":"PATCH","uri":"/redfish/v1/Managers/1/Oem/Lenovo/Recipients/1","body":{"RecipientSettings":{"RecipientName":"updated-syslog"}}}]}`
+			client := &fakeEtagDriftClient{
+				etags:  map[string]string{resourceURI: storedETag},
+				values: map[string]any{resourceKey: updatedBody},
+			}
+			stored := map[string]baseboardv1alpha1.BMCSettingsApplyResultEntry{
+				resourceKey: {
+					URI: resourceURI, ETag: storedETag,
+					ValueHash:   hmacValueHash(testHMACKey, desiredBody),
+					ApplyMethod: method,
+				},
+			}
+
+			diff, _, backfillHashes, err := r.etagAwareDiff(ctx, client, "uuid", map[string]string{resourceKey: updatedBody},
+				stored, baseboardv1alpha1.WriteOnlyDriftPolicyConservative, false)
+
+			Expect(err).NotTo(HaveOccurred())
+			Expect(diff).To(BeEmpty())
+			Expect(backfillHashes).To(HaveKeyWithValue(resourceKey, hmacValueHash(testHMACKey, updatedBody)))
+			Expect(client.getValuesCalls).To(Equal(1))
+		})
+	}
+
+	Context("MULTISTEP readback resource keys", func() {
+		readbackResourceKeySpecs(baseboardv1alpha1.ApplyMethodMultiStep, `{"verify":{"method":"GET","uri":"/redfish/v1/Managers/1/Oem/Lenovo/Recipients/1","expected":{"RecipientSettings":{"RecipientName":"test-syslog"}}},"steps":[{"when":"NotFound","method":"POST","uri":"/redfish/v1/Managers/1/Oem/Lenovo/Recipients/","body":{"Id":"1","RecipientSettings":{"RecipientName":"test-syslog"}}},{"when":"Different","method":"PATCH","uri":"/redfish/v1/Managers/1/Oem/Lenovo/Recipients/1","body":{"RecipientSettings":{"RecipientName":"test-syslog"}}}]}`)
+	})
+
+	Context("MULTISTEP validation after variable resolution", func() {
+		It("accepts a resolved definition and ignores other keys", func() {
+			Expect(validateMultiStepSettings(map[string]string{
+				"MULTISTEP syslog-recipient-1": `{"verify":{"method":"GET","uri":"/redfish/v1/Managers/1/Oem/Lenovo/Recipients/1","expected":{"RecipientSettings":{"RecipientName":"test-syslog"}}},"steps":[{"when":"NotFound","method":"POST","uri":"/redfish/v1/Managers/1/Oem/Lenovo/Recipients/","body":{"Id":"1","RecipientSettings":{"RecipientName":"test-syslog"}}},{"when":"Different","method":"PATCH","uri":"/redfish/v1/Managers/1/Oem/Lenovo/Recipients/1","body":{"RecipientSettings":{"RecipientName":"test-syslog"}}}]}`,
+				"PATCH /redfish/v1/Managers/1": `{"x":1}`,
+			})).To(Succeed())
+		})
+
+		It("rejects a resolved definition that is invalid", func() {
+			Expect(validateMultiStepSettings(map[string]string{
+				"MULTISTEP syslog-recipient-1": `{"verify":{"method":"GET","uri":"/a","expected":{"x":1}},"steps":[]}`,
+			})).To(MatchError(ContainSubstring("MULTISTEP syslog-recipient-1")))
 		})
 	})
 
