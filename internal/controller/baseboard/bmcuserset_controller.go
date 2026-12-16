@@ -773,7 +773,7 @@ func (r *BMCUserSetReconciler) handleFactoryAccountDisable(ctx context.Context, 
 		operatorNames[u.Spec.UserName] = true
 	}
 
-	bmcClient, err := bmcutils.GetBMCClientFromBMC(ctx, r.Client, bmcObj, r.DefaultProtocol, r.SkipCertValidation, r.BMCOptions)
+	bmcClient, err := bmcutils.GetBMCClientFromBMC(ctx, r.Client, bmcObj, r.DefaultProtocol, r.SkipCertValidation, r.BMCOptions, nil)
 	if err != nil {
 		return fmt.Errorf("BMC %s: failed to get BMC client: %w", bmcObj.Name, err)
 	}

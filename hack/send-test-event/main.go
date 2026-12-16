@@ -43,7 +43,6 @@ func main() {
 		Endpoint:    *endpoint,
 		Username:    *username,
 		Password:    *password,
-		BasicAuth:   true,
 		InsecureTLS: *insecure,
 	})
 	if err != nil {

@@ -772,7 +772,7 @@ func (r *BMCUserReconciler) resolveManufacturer(ctx context.Context, bmcObj *met
 // getBMCClient builds an authenticated BMC client for the given BMC using the
 // reconciler's default protocol, certificate validation, and BMC options.
 func (r *BMCUserReconciler) getBMCClient(ctx context.Context, bmcObj *metalv1alpha1.BMC) (bmc.BMC, error) {
-	bmcClient, err := bmcutils.GetBMCClientFromBMC(ctx, r.Client, bmcObj, r.DefaultProtocol, r.SkipCertValidation, r.BMCOptions)
+	bmcClient, err := bmcutils.GetBMCClientFromBMC(ctx, r.Client, bmcObj, r.DefaultProtocol, r.SkipCertValidation, r.BMCOptions, nil)
 	if err != nil {
 		return bmcClient, fmt.Errorf("failed to create BMC client: %w", err)
 	}
@@ -821,7 +821,7 @@ func (r *BMCUserReconciler) getSetupBMCClient(ctx context.Context, bmcObj *metal
 		return nil, fmt.Errorf("failed to get BMC address: %w", err)
 	}
 	return bmcutils.CreateBMCClient(ctx, r.Client, protocolScheme, bmcObj.Spec.Protocol.Name,
-		address, bmcObj.Spec.Protocol.Port, syntheticBMCSecret, r.BMCOptions, r.SkipCertValidation)
+		address, bmcObj.Spec.Protocol.Port, syntheticBMCSecret, r.BMCOptions, r.SkipCertValidation, nil)
 }
 
 // getBootstrapBMCClient builds a BMC client authenticated with a specific
@@ -838,7 +838,7 @@ func (r *BMCUserReconciler) getBootstrapBMCClient(ctx context.Context, bmcObj *m
 		return nil, fmt.Errorf("failed to get BMC address: %w", err)
 	}
 	return bmcutils.CreateBMCClient(ctx, r.Client, protocolScheme, bmcObj.Spec.Protocol.Name,
-		address, bmcObj.Spec.Protocol.Port, secret, r.BMCOptions, r.SkipCertValidation)
+		address, bmcObj.Spec.Protocol.Port, secret, r.BMCOptions, r.SkipCertValidation, nil)
 }
 
 // updateEffectiveSecretOrRequeue calls updateEffectiveSecret and translates an
@@ -923,7 +923,7 @@ func (r *BMCUserReconciler) bmcConnectionTest(ctx context.Context, secret *metal
 	if err != nil {
 		return false, fmt.Errorf("failed to get BMC address: %w", err)
 	}
-	bmcClient, err := bmcutils.CreateBMCClient(ctx, r.Client, protocolScheme, bmcObj.Spec.Protocol.Name, address, bmcObj.Spec.Protocol.Port, secret, r.BMCOptions, r.SkipCertValidation)
+	bmcClient, err := bmcutils.CreateBMCClient(ctx, r.Client, protocolScheme, bmcObj.Spec.Protocol.Name, address, bmcObj.Spec.Protocol.Port, secret, r.BMCOptions, r.SkipCertValidation, nil)
 	if err != nil {
 		if httpErr, ok := errors.AsType[*schemas.Error](err); ok {
 			if httpErr.HTTPReturnedStatusCode == 401 || httpErr.HTTPReturnedStatusCode == 403 {
@@ -938,23 +938,21 @@ func (r *BMCUserReconciler) bmcConnectionTest(ctx context.Context, secret *metal
 		return false, fmt.Errorf("failed to create BMC client: %w", err)
 	}
 	defer bmcClient.Logout()
-	if r.BMCOptions.BasicAuth {
-		if _, err := bmcClient.GetAccountService(); err != nil {
-			var httpErr *schemas.Error
-			if errors.As(err, &httpErr) && (httpErr.HTTPReturnedStatusCode == 401 || httpErr.HTTPReturnedStatusCode == 403) {
-				return true, nil
-			}
-			// A TCP-level error (connection reset, refused, timeout) means the BMC is
-			// temporarily unreachable, not that the credentials are wrong. Treat it as
-			// transient so the caller's requeue-while-unproven logic retries rather than
-			// surfacing a hard reconciler error.
-			if netErr, ok := errors.AsType[net.Error](err); ok {
-				log := ctrl.LoggerFrom(ctx)
-				log.V(1).Info("Transient network error during BMC connection test; will retry", "error", netErr.Error())
-				return false, errBMCUnreachable
-			}
-			return false, fmt.Errorf("failed to verify BMC credentials: %w", err)
+	if _, err := bmcClient.GetAccountService(); err != nil {
+		var httpErr *schemas.Error
+		if errors.As(err, &httpErr) && (httpErr.HTTPReturnedStatusCode == 401 || httpErr.HTTPReturnedStatusCode == 403) {
+			return true, nil
 		}
+		// A TCP-level error (connection reset, refused, timeout) means the BMC is
+		// temporarily unreachable, not that the credentials are wrong. Treat it as
+		// transient so the caller's requeue-while-unproven logic retries rather than
+		// surfacing a hard reconciler error.
+		if netErr, ok := errors.AsType[net.Error](err); ok {
+			log := ctrl.LoggerFrom(ctx)
+			log.V(1).Info("Transient network error during BMC connection test; will retry", "error", netErr.Error())
+			return false, errBMCUnreachable
+		}
+		return false, fmt.Errorf("failed to verify BMC credentials: %w", err)
 	}
 	return false, nil
 }

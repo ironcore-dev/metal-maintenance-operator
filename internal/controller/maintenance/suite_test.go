@@ -216,7 +216,6 @@ func SetupTest(opts ...Option) *corev1.Namespace {
 			BMCOptions: bmc.Options{
 				PowerPollingInterval: 50 * time.Millisecond,
 				PowerPollingTimeout:  200 * time.Millisecond,
-				BasicAuth:            true,
 			},
 		}).SetupWithManager(k8sManager)).To(Succeed())
 
@@ -228,7 +227,6 @@ func SetupTest(opts ...Option) *corev1.Namespace {
 			BMCOptions: bmc.Options{
 				PowerPollingInterval: 50 * time.Millisecond,
 				PowerPollingTimeout:  200 * time.Millisecond,
-				BasicAuth:            true,
 			},
 		}).SetupWithManager(k8sManager)).To(Succeed())
 
