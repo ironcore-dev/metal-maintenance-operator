@@ -8,7 +8,7 @@ require (
 	github.com/golang-jwt/jwt/v5 v5.4.0
 	github.com/google/uuid v1.6.0
 	github.com/ironcore-dev/controller-utils v0.15.1
-	github.com/ironcore-dev/metal-operator v0.8.1-0.20261210143135-085d893db67f
+	github.com/ironcore-dev/metal-operator v0.8.1-0.20261214080920-63e364cfe490
 	github.com/jaypipes/ghw v0.27.0
 	github.com/onsi/ginkgo/v2 v2.35.0
 	github.com/onsi/gomega v1.44.0

@@ -151,6 +151,12 @@ func (r *BMCCertificateReconciler) ensureStateTransition(ctx context.Context, bm
 func (r *BMCCertificateReconciler) handlePendingState(ctx context.Context, bmcCert *baseboardv1alpha1.BMCCertificate) (ctrl.Result, error) {
 	log := ctrl.LoggerFrom(ctx)
 
+	if bmcCert.Status.State == "" {
+		return ctrl.Result{}, r.patchStatus(ctx, bmcCert, func(s *baseboardv1alpha1.BMCCertificateStatus) {
+			s.State = baseboardv1alpha1.BMCCertificateStatePending
+		})
+	}
+
 	bmcObj, err := r.getBMCForCert(ctx, bmcCert)
 	if err != nil {
 		return ctrl.Result{}, err
