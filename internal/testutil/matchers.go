@@ -62,7 +62,7 @@ func LiveServerPowerState(
 	skipCertValidation bool,
 	bmcOptions bmc.Options,
 ) (metalv1alpha1.ServerPowerState, error) {
-	bmcClient, err := bmcutils.GetBMCClientForServer(ctx, cl, server, protocol, skipCertValidation, bmcOptions)
+	bmcClient, err := bmcutils.GetBMCClientForServer(ctx, cl, server, protocol, skipCertValidation, bmcOptions, nil)
 	if err != nil {
 		return "", err
 	}

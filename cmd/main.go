@@ -466,7 +466,6 @@ func main() {
 
 	accessor := conditionutils.NewAccessor(conditionutils.AccessorOptions{})
 	bmcOpts := metalv1alpha1bmc.Options{
-		BasicAuth:            true,
 		PowerPollingInterval: 5 * time.Second,
 		PowerPollingTimeout:  2 * time.Minute,
 	}

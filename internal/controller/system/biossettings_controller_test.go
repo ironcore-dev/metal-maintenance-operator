@@ -402,7 +402,7 @@ var _ = Describe("BIOSSettings Controller", func() {
 
 		By("Ensuring that the Server is in correct power state")
 		Eventually(func(g Gomega) metalv1alpha1.ServerPowerState {
-			state, err := testutils.LiveServerPowerState(ctx, k8sClient, server, metalv1alpha1.HTTPProtocolScheme, true, bmc.Options{BasicAuth: true})
+			state, err := testutils.LiveServerPowerState(ctx, k8sClient, server, metalv1alpha1.HTTPProtocolScheme, true, bmc.Options{})
 			g.Expect(err).NotTo(HaveOccurred())
 			return state
 		}).Should(Equal(metalv1alpha1.ServerOnPowerState))
@@ -1543,7 +1543,7 @@ var _ = Describe("BIOSSettings Controller with BMCRef BMC", func() {
 		// stops refreshing it while parked) - query the BMC directly instead.
 		By("Ensuring that the Server is in correct power state")
 		Eventually(func(g Gomega) metalv1alpha1.ServerPowerState {
-			state, err := testutils.LiveServerPowerState(ctx, k8sClient, server, metalv1alpha1.HTTPProtocolScheme, true, bmc.Options{BasicAuth: true})
+			state, err := testutils.LiveServerPowerState(ctx, k8sClient, server, metalv1alpha1.HTTPProtocolScheme, true, bmc.Options{})
 			g.Expect(err).NotTo(HaveOccurred())
 			return state
 		}).Should(Equal(metalv1alpha1.ServerOnPowerState))

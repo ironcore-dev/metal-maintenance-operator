@@ -138,7 +138,6 @@ func SetupTest(redfishMockServers []netip.AddrPort) *corev1.Namespace {
 			BMCOptions: bmc.Options{
 				PowerPollingInterval: 50 * time.Millisecond,
 				PowerPollingTimeout:  200 * time.Millisecond,
-				BasicAuth:            true,
 			},
 		}).SetupWithManager(k8sManager)).To(Succeed())
 
@@ -153,7 +152,6 @@ func SetupTest(redfishMockServers []netip.AddrPort) *corev1.Namespace {
 			BMCOptions: bmc.Options{
 				PowerPollingInterval: 50 * time.Millisecond,
 				PowerPollingTimeout:  200 * time.Millisecond,
-				BasicAuth:            true,
 			},
 		}).SetupWithManager(k8sManager)).To(Succeed())
 
@@ -183,7 +181,6 @@ func SetupTest(redfishMockServers []netip.AddrPort) *corev1.Namespace {
 			BMCOptions: bmc.Options{
 				PowerPollingInterval: 50 * time.Millisecond,
 				PowerPollingTimeout:  200 * time.Millisecond,
-				BasicAuth:            true,
 			},
 		}).SetupWithManager(k8sManager)).To(Succeed())
 
@@ -197,7 +194,6 @@ func SetupTest(redfishMockServers []netip.AddrPort) *corev1.Namespace {
 			BMCOptions: bmc.Options{
 				PowerPollingInterval: 50 * time.Millisecond,
 				PowerPollingTimeout:  200 * time.Millisecond,
-				BasicAuth:            true,
 			},
 		}).SetupWithManager(k8sManager)).To(Succeed())
 
@@ -209,7 +205,6 @@ func SetupTest(redfishMockServers []netip.AddrPort) *corev1.Namespace {
 			BMCOptions: bmc.Options{
 				PowerPollingInterval: 50 * time.Millisecond,
 				PowerPollingTimeout:  200 * time.Millisecond,
-				BasicAuth:            true,
 			},
 			ResyncInterval: 10 * time.Millisecond,
 		}).SetupWithManager(k8sManager)).To(Succeed())
@@ -228,7 +223,6 @@ func SetupTest(redfishMockServers []netip.AddrPort) *corev1.Namespace {
 			BMCOptions: bmc.Options{
 				PowerPollingInterval: 50 * time.Millisecond,
 				PowerPollingTimeout:  200 * time.Millisecond,
-				BasicAuth:            true,
 			},
 		}).SetupWithManager(k8sManager)).To(Succeed())
 
@@ -240,7 +234,6 @@ func SetupTest(redfishMockServers []netip.AddrPort) *corev1.Namespace {
 			BMCOptions: bmc.Options{
 				PowerPollingInterval: 50 * time.Millisecond,
 				PowerPollingTimeout:  200 * time.Millisecond,
-				BasicAuth:            true,
 			},
 		}).SetupWithManager(k8sManager)).To(Succeed())
 

@@ -103,7 +103,7 @@ func (r *BMCReconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctrl.R
 	// Pass BMCConnectivityCheckOption to bypass the Enabled-state gate, mirroring
 	// metal-operator's real BMCReconciler, which must be able to talk to a
 	// freshly-created BMC (default state Pending) in order to bootstrap it.
-	bmcClient, err := bmcutils.GetBMCClientFromBMC(ctx, r.Client, bmcObj, r.DefaultProtocol, r.SkipCertValidation, r.BMCOptions, bmcutils.BMCConnectivityCheckOption)
+	bmcClient, err := bmcutils.GetBMCClientFromBMC(ctx, r.Client, bmcObj, r.DefaultProtocol, r.SkipCertValidation, r.BMCOptions, nil, bmcutils.BMCConnectivityCheckOption)
 	if err != nil {
 		log.V(1).Info("sim-bmc: failed to get BMC client, will retry", "error", err)
 		return ctrl.Result{RequeueAfter: r.ResyncInterval}, nil
@@ -244,7 +244,7 @@ func (r *ServerReconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctr
 		return ctrl.Result{RequeueAfter: r.ResyncInterval}, err
 	}
 
-	bmcClient, err := bmcutils.GetBMCClientForServer(ctx, r.Client, server, r.DefaultProtocol, r.SkipCertValidation, r.BMCOptions)
+	bmcClient, err := bmcutils.GetBMCClientForServer(ctx, r.Client, server, r.DefaultProtocol, r.SkipCertValidation, r.BMCOptions, nil)
 	if err != nil {
 		log.V(1).Info("sim-server: failed to get BMC client, will retry", "error", err)
 		return ctrl.Result{RequeueAfter: r.ResyncInterval}, nil

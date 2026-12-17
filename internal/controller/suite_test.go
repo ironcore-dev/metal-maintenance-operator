@@ -182,7 +182,6 @@ func SetupTest(redfishMockServers []netip.AddrPort, mockServerOpts ...mockserver
 		bmcOptions := bmc.Options{
 			PowerPollingInterval: 50 * time.Millisecond,
 			PowerPollingTimeout:  200 * time.Millisecond,
-			BasicAuth:            true,
 		}
 
 		Expect((&baseboard.BMCSettingsReconciler{

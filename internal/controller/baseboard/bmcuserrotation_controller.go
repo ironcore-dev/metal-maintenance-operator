@@ -182,7 +182,7 @@ func (r *BMCUserRotationReconciler) executeDualAccount(ctx context.Context, rota
 	if err != nil {
 		return ctrl.Result{}, fmt.Errorf("failed to get BMC address: %w", err)
 	}
-	bmcClient, err := bmcutils.CreateBMCClient(ctx, r.Client, protocolScheme, bmcObj.Spec.Protocol.Name, address, bmcObj.Spec.Protocol.Port, peerSecret, r.BMCOptions, r.SkipCertValidation)
+	bmcClient, err := bmcutils.CreateBMCClient(ctx, r.Client, protocolScheme, bmcObj.Spec.Protocol.Name, address, bmcObj.Spec.Protocol.Port, peerSecret, r.BMCOptions, r.SkipCertValidation, nil)
 	if err != nil {
 		return ctrl.Result{}, fmt.Errorf("failed to create BMC client using peer credential: %w", err)
 	}
@@ -193,7 +193,7 @@ func (r *BMCUserRotationReconciler) executeDualAccount(ctx context.Context, rota
 }
 
 func (r *BMCUserRotationReconciler) executeSingleAccount(ctx context.Context, rotation *baseboardv1alpha1.BMCUserRotation, user *baseboardv1alpha1.BMCUser, bmcObj *metalv1alpha1.BMC) (ctrl.Result, error) {
-	bmcClient, err := bmcutils.GetBMCClientFromBMC(ctx, r.Client, bmcObj, r.DefaultProtocol, r.SkipCertValidation, r.BMCOptions)
+	bmcClient, err := bmcutils.GetBMCClientFromBMC(ctx, r.Client, bmcObj, r.DefaultProtocol, r.SkipCertValidation, r.BMCOptions, nil)
 	if err != nil {
 		return ctrl.Result{}, fmt.Errorf("failed to get BMC client: %w", err)
 	}
@@ -426,7 +426,7 @@ func (r *BMCUserRotationReconciler) bmcConnectionTest(ctx context.Context, secre
 	if err != nil {
 		return false, fmt.Errorf("failed to get BMC address: %w", err)
 	}
-	bmcClient, err := bmcutils.CreateBMCClient(ctx, r.Client, protocolScheme, bmcObj.Spec.Protocol.Name, address, bmcObj.Spec.Protocol.Port, secret, r.BMCOptions, r.SkipCertValidation)
+	bmcClient, err := bmcutils.CreateBMCClient(ctx, r.Client, protocolScheme, bmcObj.Spec.Protocol.Name, address, bmcObj.Spec.Protocol.Port, secret, r.BMCOptions, r.SkipCertValidation, nil)
 	if err != nil {
 		if httpErr, ok := errors.AsType[*schemas.Error](err); ok {
 			if httpErr.HTTPReturnedStatusCode == 401 || httpErr.HTTPReturnedStatusCode == 403 {
@@ -441,18 +441,16 @@ func (r *BMCUserRotationReconciler) bmcConnectionTest(ctx context.Context, secre
 		return false, fmt.Errorf("failed to create BMC client: %w", err)
 	}
 	defer bmcClient.Logout()
-	if r.BMCOptions.BasicAuth {
-		if _, err := bmcClient.GetAccountService(); err != nil {
-			if httpErr, ok := errors.AsType[*schemas.Error](err); ok && (httpErr.HTTPReturnedStatusCode == 401 || httpErr.HTTPReturnedStatusCode == 403) {
-				return true, nil
-			}
-			if netErr, ok := errors.AsType[net.Error](err); ok {
-				log := ctrl.LoggerFrom(ctx)
-				log.V(1).Info("Transient network error during BMC connection test; will retry", "error", netErr.Error())
-				return false, errBMCUnreachable
-			}
-			return false, fmt.Errorf("failed to verify BMC credentials: %w", err)
+	if _, err := bmcClient.GetAccountService(); err != nil {
+		if httpErr, ok := errors.AsType[*schemas.Error](err); ok && (httpErr.HTTPReturnedStatusCode == 401 || httpErr.HTTPReturnedStatusCode == 403) {
+			return true, nil
 		}
+		if netErr, ok := errors.AsType[net.Error](err); ok {
+			log := ctrl.LoggerFrom(ctx)
+			log.V(1).Info("Transient network error during BMC connection test; will retry", "error", netErr.Error())
+			return false, errBMCUnreachable
+		}
+		return false, fmt.Errorf("failed to verify BMC credentials: %w", err)
 	}
 	return false, nil
 }
