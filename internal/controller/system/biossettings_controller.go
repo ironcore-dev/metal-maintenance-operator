@@ -1469,9 +1469,28 @@ func (r *BIOSSettingsReconciler) getSettingsDiff(ctx context.Context, bmcClient 
 				if data != floatValue {
 					diff[key] = floatValue
 				}
+			case nil:
+				// Attribute exists in the registry but has no current value (e.g. write-only).
+				// Always include it in the diff using the same numeric coercion as the absent-key path.
+				if intValue, err := strconv.Atoi(value); err == nil {
+					diff[key] = intValue
+				} else if floatValue, err := strconv.ParseFloat(value, 64); err == nil {
+					diff[key] = floatValue
+				} else {
+					diff[key] = value
+				}
 			}
 		} else {
-			diff[key] = value
+			// Key not present in actualSettings (BMC didn't return it yet).
+			// Attempt numeric coercion so CheckBiosAttributes' type assertion passes
+			// when the registry marks the attribute as Integer or Real.
+			if intValue, err := strconv.Atoi(value); err == nil {
+				diff[key] = intValue
+			} else if floatValue, err := strconv.ParseFloat(value, 64); err == nil {
+				diff[key] = floatValue
+			} else {
+				diff[key] = value
+			}
 		}
 	}
 
