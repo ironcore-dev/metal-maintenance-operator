@@ -73,6 +73,20 @@ func IsKey(key string) bool {
 	return strings.HasPrefix(key, Method+" ")
 }
 
+// VerifyURI extracts the verify.uri from a MULTISTEP definition without full validation.
+// Returns an empty string if the definition cannot be parsed or has no verify.uri.
+func VerifyURI(value string) string {
+	var partial struct {
+		Verify struct {
+			URI string `json:"uri"`
+		} `json:"verify"`
+	}
+	if err := json.Unmarshal([]byte(value), &partial); err != nil {
+		return ""
+	}
+	return partial.Verify.URI
+}
+
 // Parse validates a MULTISTEP definition before any BMC request.
 func Parse(name string, data []byte) (Setting, error) {
 	var setting Setting
