@@ -2211,6 +2211,16 @@ func (r *BMCSettingsReconciler) etagAwareDiff(
 			}
 			stored, hasStored := storedETags[key]
 			if hasStored && (isReadbackResourceKey(key, stored, hasStored) || stored.ETag != "" && stored.ValueHash == "") {
+				// For MULTISTEP keys, verify that the stored URI matches the current definition's verify.uri.
+				// If the URI changed, skip backfill so the key is re-applied against the new target.
+				if bmcmultistep.IsKey(key) {
+					currentURI := bmcmultistep.VerifyURI(desiredValue)
+					if currentURI != "" && stored.URI != "" && currentURI != stored.URI {
+						log.V(1).Info("MULTISTEP key URI changed, skipping backfill",
+							"key", key, "storedURI", stored.URI, "currentURI", currentURI)
+						continue
+					}
+				}
 				if backfillHashes == nil {
 					backfillHashes = make(map[string]string)
 				}
@@ -2294,7 +2304,17 @@ func (r *BMCSettingsReconciler) classifySettingsKeys(
 
 		if isReadbackResourceKey(key, stored, hasStored) {
 			currentHash := hmacValueHash(hmacKey, desiredValue)
-			if hasStored && stored.ValueHash != "" && currentHash == stored.ValueHash &&
+			// For MULTISTEP keys, check if the verify.uri changed - if so, skip the fast path.
+			uriChanged := false
+			if bmcmultistep.IsKey(key) && hasStored && stored.URI != "" {
+				currentURI := bmcmultistep.VerifyURI(desiredValue)
+				if currentURI != "" && currentURI != stored.URI {
+					log.V(1).Info("MULTISTEP key URI changed, forcing re-verification",
+						"key", key, "storedURI", stored.URI, "currentURI", currentURI)
+					uriChanged = true
+				}
+			}
+			if !uriChanged && hasStored && stored.ValueHash != "" && currentHash == stored.ValueHash &&
 				stored.ETag != "" && currentETags != nil && currentETag == stored.ETag {
 				log.V(1).Info("Resource key skipped: ETag and desired value are unchanged",
 					"key", key, "uri", stored.URI)
