@@ -175,6 +175,11 @@ func validateErrorDetection(ed *ErrorDetection) error {
 			return fmt.Errorf("errorDetection.httpStatusCodes: %d is not a valid error status code (must be 4xx or 5xx)", code)
 		}
 	}
+	for i, pattern := range ed.BodyContains {
+		if strings.TrimSpace(pattern) == "" {
+			return fmt.Errorf("errorDetection.bodyContains[%d]: empty patterns are not allowed", i)
+		}
+	}
 	return nil
 }
 

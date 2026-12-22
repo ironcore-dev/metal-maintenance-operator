@@ -324,6 +324,16 @@ var _ = Describe("MULTISTEP client", func() {
 				"errorDetection":{"httpStatusCodes":[600]},
 				"steps":[{"when":"NotFound","method":"POST","uri":"/c","body":{"x":1}},{"when":"Different","method":"PATCH","uri":"/a","body":{"x":1}}]
 			}`, "not a valid error status code"),
+			Entry("empty bodyContains pattern", `{
+				"verify":{"method":"GET","uri":"/a","expected":{"x":1}},
+				"errorDetection":{"bodyContains":["valid", ""]},
+				"steps":[{"when":"NotFound","method":"POST","uri":"/c","body":{"x":1}},{"when":"Different","method":"PATCH","uri":"/a","body":{"x":1}}]
+			}`, "empty patterns are not allowed"),
+			Entry("whitespace-only bodyContains pattern", `{
+				"verify":{"method":"GET","uri":"/a","expected":{"x":1}},
+				"errorDetection":{"bodyContains":["   "]},
+				"steps":[{"when":"NotFound","method":"POST","uri":"/c","body":{"x":1}},{"when":"Different","method":"PATCH","uri":"/a","body":{"x":1}}]
+			}`, "empty patterns are not allowed"),
 		)
 	})
 })
