@@ -34,6 +34,7 @@ import (
 	baseboardv1alpha1 "github.com/ironcore-dev/metal-maintenance-operator/api/baseboard/v1alpha1"
 	maintenancev1alpha1 "github.com/ironcore-dev/metal-maintenance-operator/api/maintenance/v1alpha1"
 	"github.com/ironcore-dev/metal-maintenance-operator/bmc"
+	"github.com/ironcore-dev/metal-maintenance-operator/internal/bmcmultistep"
 	constants "github.com/ironcore-dev/metal-maintenance-operator/internal/constants"
 	utils "github.com/ironcore-dev/metal-maintenance-operator/internal/utils"
 	"github.com/ironcore-dev/metal-maintenance-operator/pkg/bmcutils"
@@ -263,6 +264,7 @@ func (r *BMCSettingsReconciler) ensureBMCSettingsMaintenanceStateTransition(ctx 
 		return ctrl.Result{}, fmt.Errorf("failed to create BMC client: %w", err)
 	}
 	defer bmcClient.Logout()
+	bmcClient = bmcmultistep.Wrap(bmcClient)
 	switch settings.Status.State {
 	case "", baseboardv1alpha1.BMCSettingsStatePending:
 		// remove the retry annotation if it's present as we are retrying now
@@ -343,7 +345,10 @@ func (r *BMCSettingsReconciler) ensureBMCSettingsMaintenanceStateTransition(ctx 
 	case baseboardv1alpha1.BMCSettingsStateInProgress:
 		return r.handleSettingInProgressState(ctx, settings, bmcObj, bmcClient)
 	case baseboardv1alpha1.BMCSettingsStateApplied:
-		return ctrl.Result{}, r.handleSettingAppliedState(ctx, settings, bmcObj, bmcClient)
+		if err := r.handleSettingAppliedState(ctx, settings, bmcObj, bmcClient); err != nil {
+			return ctrl.Result{}, err
+		}
+		return ctrl.Result{RequeueAfter: r.ResyncInterval}, nil
 	case baseboardv1alpha1.BMCSettingsStateFailed:
 		return r.handleFailedState(ctx, bmcClient, settings, bmcObj)
 	}
@@ -968,7 +973,7 @@ func (r *BMCSettingsReconciler) persistApplyCycleConditions(ctx context.Context,
 				URI:         applyRes.URI,
 				ETag:        applyRes.ETag,
 				ValueHash:   vHash,
-				ApplyMethod: applyMethodFor(applyRes.IsPost),
+				ApplyMethod: applyMethodFor(key, applyRes),
 			}
 		}
 	}
@@ -1381,6 +1386,9 @@ func (r *BMCSettingsReconciler) getBMCSettingsDifference(ctx context.Context, se
 	effectiveSettingsMap, err := utils.ApplyVariables(utils.MergeSettingsFlow(settings.Spec.SettingsFlow), resolvedVars)
 	if err != nil {
 		return diff, nil, fmt.Errorf("failed to apply BMCSettings variables: %w", err)
+	}
+	if err := validateMultiStepSettings(effectiveSettingsMap); err != nil {
+		return diff, nil, err
 	}
 	diff, err = r.getBMCSettingsDifferenceForDesiredSettings(ctx, settings, bmcObj, bmcClient, effectiveSettingsMap, verifyOnly)
 	return diff, effectiveSettingsMap, err
@@ -2190,17 +2198,29 @@ func (r *BMCSettingsReconciler) etagAwareDiff(
 	}
 
 	// Step 7: Collect ValueHash backfills for readable keys that had no drift but
-	// lacked a stored fingerprint (e.g. entries written before HMAC was introduced).
+	// lacked a stored fingerprint, and refresh resource fingerprints after a GET
+	// confirms that the desired body is already present.
 	// Without this, every reconcile would issue a GET for these keys instead of
 	// using the ETag fast-path.
-	// Only backfill when ETag fetch succeeded: without an ETag we cannot confirm
-	// whether the GET value reflects the current BMC state.
+	// Only backfill after ETag fetching succeeds; resource keys additionally require
+	// the readable GET to confirm that their desired body is present.
 	if currentETags != nil {
 		for key, desiredValue := range needsGetKeys {
 			if _, inDiff := diff[key]; inDiff {
 				continue
 			}
-			if stored, ok := storedETags[key]; ok && stored.ETag != "" && stored.ValueHash == "" {
+			stored, hasStored := storedETags[key]
+			if hasStored && (isReadbackResourceKey(key, stored, hasStored) || stored.ETag != "" && stored.ValueHash == "") {
+				// For MULTISTEP keys, verify that the stored URI matches the current definition's verify.uri.
+				// If the URI changed, skip backfill so the key is re-applied against the new target.
+				if bmcmultistep.IsKey(key) {
+					currentURI := bmcmultistep.VerifyURI(desiredValue)
+					if currentURI != "" && stored.URI != "" && currentURI != stored.URI {
+						log.V(1).Info("MULTISTEP key URI changed, skipping backfill",
+							"key", key, "storedURI", stored.URI, "currentURI", currentURI)
+						continue
+					}
+				}
 				if backfillHashes == nil {
 					backfillHashes = make(map[string]string)
 				}
@@ -2280,6 +2300,28 @@ func (r *BMCSettingsReconciler) classifySettingsKeys(
 		var currentETag string
 		if hasStored && stored.URI != "" && currentETags != nil {
 			currentETag = currentETags[stored.URI]
+		}
+
+		if isReadbackResourceKey(key, stored, hasStored) {
+			currentHash := hmacValueHash(hmacKey, desiredValue)
+			// For MULTISTEP keys, check if the verify.uri changed - if so, skip the fast path.
+			uriChanged := false
+			if bmcmultistep.IsKey(key) && hasStored && stored.URI != "" {
+				currentURI := bmcmultistep.VerifyURI(desiredValue)
+				if currentURI != "" && currentURI != stored.URI {
+					log.V(1).Info("MULTISTEP key URI changed, forcing re-verification",
+						"key", key, "storedURI", stored.URI, "currentURI", currentURI)
+					uriChanged = true
+				}
+			}
+			if !uriChanged && hasStored && stored.ValueHash != "" && currentHash == stored.ValueHash &&
+				stored.ETag != "" && currentETags != nil && currentETag == stored.ETag {
+				log.V(1).Info("Resource key skipped: ETag and desired value are unchanged",
+					"key", key, "uri", stored.URI)
+				continue
+			}
+			needsGetKeys[key] = desiredValue
+			continue
 		}
 
 		// POST keys: skip if value unchanged since last apply.
@@ -2485,14 +2527,37 @@ func refreshedETags(
 	return updated
 }
 
-// applyMethodFor maps the bmc library's ApplyResult.IsPost flag to the
-// operator's ApplyMethod string. The library only reports POST vs. non-POST,
-// and non-POST applies are always PATCH (see bmc.ApplySettings).
-func applyMethodFor(isPost bool) string {
-	if isPost {
+// applyMethodFor maps a settings key and its apply result to the operator's ApplyMethod string.
+func applyMethodFor(key string, result bmc.ApplyResult) string {
+	if bmcmultistep.IsKey(key) {
+		return baseboardv1alpha1.ApplyMethodMultiStep
+	}
+	if result.IsPost {
 		return baseboardv1alpha1.ApplyMethodPost
 	}
 	return baseboardv1alpha1.ApplyMethodPatch
+}
+
+// isReadbackResourceKey reports whether a settings key manages a readable resource.
+func isReadbackResourceKey(key string, stored baseboardv1alpha1.BMCSettingsApplyResultEntry, hasStored bool) bool {
+	return (hasStored && stored.ApplyMethod == baseboardv1alpha1.ApplyMethodMultiStep) ||
+		strings.HasPrefix(key, baseboardv1alpha1.ApplyMethodMultiStep+" ")
+}
+
+// validateMultiStepSettings validates MULTISTEP definitions after variable resolution,
+// so definitions sourced from ConfigMaps or Secrets are checked before any BMC request.
+func validateMultiStepSettings(settings map[string]string) error {
+	var errs []error
+	for key, value := range settings {
+		method, name, found := strings.Cut(key, " ")
+		if !found || method != baseboardv1alpha1.ApplyMethodMultiStep {
+			continue
+		}
+		if _, err := bmcmultistep.Parse(name, []byte(value)); err != nil {
+			errs = append(errs, fmt.Errorf("invalid %s setting %q: %w", baseboardv1alpha1.ApplyMethodMultiStep, key, err))
+		}
+	}
+	return errors.Join(errs...)
 }
 
 // isPostKey reports whether a settings key is a POST-based (create) key.

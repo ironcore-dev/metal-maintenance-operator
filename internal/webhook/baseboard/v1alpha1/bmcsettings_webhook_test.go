@@ -291,4 +291,44 @@ var _ = Describe("BMCSettings Webhook", func() {
 			})).Should(Succeed())
 		})
 	})
+
+	var _ = Describe("MULTISTEP settings validation", func() {
+		newSettings := func(key, value string) *baseboardv1alpha1.BMCSettings {
+			return &baseboardv1alpha1.BMCSettings{
+				Spec: baseboardv1alpha1.BMCSettingsSpec{
+					BMCSettingsTemplate: baseboardv1alpha1.BMCSettingsTemplate{
+						SettingsTemplate: api.SettingsTemplate{
+							SettingsFlow: []api.SettingsFlowItem{{
+								Name: "syslog",
+								Settings: map[string]string{
+									key: value,
+								},
+								Priority: 1,
+							}},
+						},
+					},
+				},
+			}
+		}
+
+		It("accepts an inline MULTISTEP definition", func() {
+			settings := newSettings("MULTISTEP syslog-recipient-1",
+				`{"verify":{"method":"GET","uri":"/redfish/v1/Managers/1/Recipients/1","expected":{"Name":"test"}},`+
+					`"steps":[{"when":"NotFound","method":"POST","uri":"/redfish/v1/Managers/1/Recipients","body":{"Id":"1","Name":"test"}},`+
+					`{"when":"Different","method":"PATCH","uri":"/redfish/v1/Managers/1/Recipients/1","body":{"Name":"test"}}]}`)
+			Expect(validateResourceSettings(settings)).To(Succeed())
+		})
+
+		It("rejects an inline MULTISTEP definition without a PATCH step", func() {
+			settings := newSettings("MULTISTEP syslog-recipient-1",
+				`{"verify":{"method":"GET","uri":"/redfish/v1/Managers/1/Recipients/1","expected":{"Name":"test"}},`+
+					`"steps":[{"when":"NotFound","method":"POST","uri":"/redfish/v1/Managers/1/Recipients","body":{"Id":"1","Name":"test"}}]}`)
+			Expect(validateResourceSettings(settings)).To(HaveOccurred())
+		})
+
+		It("defers validation of a definition referenced via a variable", func() {
+			settings := newSettings("MULTISTEP syslog-recipient-1", "$(SyslogWorkflow)")
+			Expect(validateResourceSettings(settings)).To(Succeed())
+		})
+	})
 })

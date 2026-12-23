@@ -6,6 +6,7 @@ package v1alpha1
 import (
 	"context"
 	"fmt"
+	"strings"
 
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	"k8s.io/apimachinery/pkg/runtime/schema"
@@ -16,6 +17,7 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/webhook/admission"
 
 	baseboardv1alpha1 "github.com/ironcore-dev/metal-maintenance-operator/api/baseboard/v1alpha1"
+	"github.com/ironcore-dev/metal-maintenance-operator/internal/bmcmultistep"
 	utils "github.com/ironcore-dev/metal-maintenance-operator/internal/utils"
 	webhookutils "github.com/ironcore-dev/metal-maintenance-operator/internal/webhook"
 	metalv1alpha1 "github.com/ironcore-dev/metal-operator/api/v1alpha1"
@@ -45,6 +47,9 @@ type BMCSettingsValidator struct {
 // ValidateCreate implements admission.Validator so a webhook will be registered for the type BMCSettings.
 func (v *BMCSettingsValidator) ValidateCreate(ctx context.Context, obj *baseboardv1alpha1.BMCSettings) (admission.Warnings, error) {
 	bmcsettingslog.Info("Validation for BMCSettings upon creation", "name", obj.GetName())
+	if err := validateResourceSettings(obj); err != nil {
+		return nil, err
+	}
 	bmcSettingsList := &baseboardv1alpha1.BMCSettingsList{}
 	if err := v.Client.List(ctx, bmcSettingsList); err != nil {
 		return nil, fmt.Errorf("failed to list BMCSettings: %w", err)
@@ -55,6 +60,9 @@ func (v *BMCSettingsValidator) ValidateCreate(ctx context.Context, obj *baseboar
 // ValidateUpdate implements admission.Validator so a webhook will be registered for the type BMCSettings.
 func (v *BMCSettingsValidator) ValidateUpdate(ctx context.Context, oldObj, newObj *baseboardv1alpha1.BMCSettings) (admission.Warnings, error) {
 	bmcsettingslog.Info("Validation for BMCSettings upon update", "name", newObj.GetName())
+	if err := validateResourceSettings(newObj); err != nil {
+		return nil, err
+	}
 
 	if !webhookutils.ShouldAllowForceUpdateInProgress(newObj) && len(oldObj.Spec.ServerMaintenanceRefs) > 0 &&
 		oldObj.Status.State == baseboardv1alpha1.BMCSettingsStateInProgress &&
@@ -105,6 +113,34 @@ func (v *BMCSettingsValidator) ValidateDelete(ctx context.Context, obj *baseboar
 		}
 	}
 	return nil, nil
+}
+
+func validateResourceSettings(settings *baseboardv1alpha1.BMCSettings) error {
+	for i, flow := range settings.Spec.SettingsFlow {
+		for key, value := range flow.Settings {
+			method, name, found := strings.Cut(key, " ")
+			if !found || method != baseboardv1alpha1.ApplyMethodMultiStep {
+				continue
+			}
+			// Definitions referencing variables are validated by the controller after resolution.
+			if strings.Contains(key, "$(") || strings.Contains(value, "$(") {
+				continue
+			}
+			if _, err := bmcmultistep.Parse(name, []byte(value)); err != nil {
+				return invalidResourceSetting(settings, i, key, err.Error())
+			}
+		}
+	}
+	return nil
+}
+
+func invalidResourceSetting(settings *baseboardv1alpha1.BMCSettings, flowIndex int, key, message string) error {
+	path := field.NewPath("spec").Child("settingsFlow").Index(flowIndex).Child("settings").Key(key)
+	return apierrors.NewInvalid(
+		schema.GroupKind{Group: baseboardv1alpha1.SchemeGroupVersion.Group, Kind: "BMCSettings"},
+		settings.GetName(),
+		field.ErrorList{field.Invalid(path, key, message)},
+	)
 }
 
 func checkForDuplicateBMCSettingsRefToBMC(settingsList *baseboardv1alpha1.BMCSettingsList, settings *baseboardv1alpha1.BMCSettings) (admission.Warnings, error) {
