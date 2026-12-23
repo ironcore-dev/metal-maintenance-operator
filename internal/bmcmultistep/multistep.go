@@ -19,7 +19,7 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/ironcore-dev/metal-operator/bmc"
+	"github.com/ironcore-dev/metal-maintenance-operator/bmc"
 	"github.com/stmcginnis/gofish/schemas"
 )
 
